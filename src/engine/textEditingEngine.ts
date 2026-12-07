@@ -406,25 +406,29 @@ export function duplicateLines(text: string, selections: SelectionRange[]): Text
   return { text: newText, selections: normalizeSelections(nextSelections, newText.length) }
 }
 
-// 在光标处把当前行拆成两行，光标保留在原行末尾（IDEA Split Line 语义）
+// 在光标处把当前行折成两行，光标留在原位置不变（IDEA Split Line 语义）
 export function splitLines(text: string, selections: SelectionRange[]): TextEditResult {
   const norm = normalizeSelections(selections, text.length)
   const bounds = computeLineBounds(text)
-  let resultText = text
+  let resultText = ''
+  let cursorPos = 0
   const newCarets: number[] = []
 
-  // 从后往前插入换行与前导缩进，保证前段坐标不变
-  for (let i = norm.length - 1; i >= 0; i -= 1) {
-    const range = toOrderedRange(norm[i])
+  // 从前往后拼接文本并记录每个折行前原光标的精确偏移
+  for (const sel of norm) {
+    const range = toOrderedRange(sel)
     const { line } = lineAndColumn(range.start, text)
     const indent = leadingIndentString(text, bounds[line])
-    resultText = resultText.slice(0, range.start) + '\n' + indent + resultText.slice(range.end)
-    newCarets.push(range.start)
+    resultText += text.slice(cursorPos, range.start)
+    newCarets.push(resultText.length)
+    resultText += '\n' + indent
+    cursorPos = range.end
   }
 
+  resultText += text.slice(cursorPos)
   return {
     text: resultText,
-    selections: newCarets.reverse().map(collapsed),
+    selections: newCarets.map(collapsed),
   }
 }
 

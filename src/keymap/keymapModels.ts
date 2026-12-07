@@ -20,7 +20,7 @@ export const EDITOR_COMMANDS: EditorCommandMeta[] = [
   // 行编辑
   { id: 'deleteLine', group: '行编辑', title: '删除当前行' },
   { id: 'duplicateLine', group: '行编辑', title: '复制行到下方' },
-  { id: 'splitLine', group: '行编辑', title: '光标处拆成两行' },
+  { id: 'splitLine', group: '行编辑', title: '折成两行但光标不变' },
   { id: 'joinLines', group: '行编辑', title: '合并相邻两行' },
   { id: 'insertLineBelow', group: '行编辑', title: '下方插入新行' },
   { id: 'insertLineAbove', group: '行编辑', title: '上方插入新行' },
