@@ -112,6 +112,7 @@ export type EditorCommandId =
   | 'expandSelection'
   | 'shrinkSelection'
   | 'jumpToEnclosingOpenBracket'
+  | 'jumpToInnerBracket'
   | 'jumpToMatchingBracket'
   | 'openFind'
   | 'openReplace'

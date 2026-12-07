@@ -169,10 +169,9 @@ function tokenize(text: string): LexResult {
   // 扫描从当前位置开始的模板文本段（直到 `${` 或结束反引号）
   const scanTemplateChunk = (isStart: boolean) => {
     const chunkStart = i
-    if (isStart) {
-      i += 1
-    }
-    const textStart = isStart ? chunkStart + 1 : chunkStart
+    // 跳过起始反引号 ` 或结束插值的右花括号 }，避免将插值闭合 } 计入非代码区间
+    i += 1
+    const textStart = chunkStart + 1
 
     while (i < text.length) {
       const ch = text[i]

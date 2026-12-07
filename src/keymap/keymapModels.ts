@@ -38,6 +38,7 @@ export const EDITOR_COMMANDS: EditorCommandMeta[] = [
   { id: 'expandSelection', group: 'AST 与括号', title: 'AST 扩大选区' },
   { id: 'shrinkSelection', group: 'AST 与括号', title: 'AST 缩小选区' },
   { id: 'jumpToEnclosingOpenBracket', group: 'AST 与括号', title: '跳到外层左括号' },
+  { id: 'jumpToInnerBracket', group: 'AST 与括号', title: '内收左括号' },
   { id: 'jumpToMatchingBracket', group: 'AST 与括号', title: '跳到匹配括号' },
 
   // 查找与替换
@@ -268,6 +269,7 @@ export function createDefaultBindings(): Partial<Record<EditorCommandId, KeyBind
       expandSelection: kb('ArrowUp', ['alt']),
       shrinkSelection: kb('ArrowDown', ['alt']),
       jumpToEnclosingOpenBracket: kb('BracketLeft', ['ctrl']),
+      jumpToInnerBracket: kb('BracketRight', ['ctrl']),
       jumpToMatchingBracket: kb('KeyM', ['ctrl']),
       openFind: kb('KeyF', ['meta']),
       openReplace: kb('KeyR', ['meta']),
@@ -295,6 +297,7 @@ export function createDefaultBindings(): Partial<Record<EditorCommandId, KeyBind
     expandSelection: kb('KeyW', ['ctrl']),
     shrinkSelection: kb('KeyW', ['ctrl', 'shift']),
     jumpToEnclosingOpenBracket: kb('BracketLeft', ['ctrl']),
+    jumpToInnerBracket: kb('BracketRight', ['ctrl']),
     jumpToMatchingBracket: kb('KeyM', ['ctrl']),
     openFind: kb('KeyF', ['ctrl']),
     openReplace: kb('KeyR', ['ctrl']),

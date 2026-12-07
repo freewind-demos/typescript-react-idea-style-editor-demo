@@ -40,6 +40,7 @@ import {
   EDITOR_COMMANDS,
   formatKeyBinding,
   formatSelectionModifier,
+  isSameKeyBinding,
   keyBindingFromEvent,
 } from './keymap/keymapModels'
 import {
@@ -56,6 +57,7 @@ import {
   ColumnCaretAnchor,
   EditorCommandId,
   EditorSnapshot,
+  KeyBinding,
   KeyModifier,
   SelectionRange,
   TextRange,
@@ -65,6 +67,14 @@ import {
 const MAX_HISTORY_SIZE = 200
 // 下拉可选的“跳转时同时选中”控制符列表（默认第一项为 Shift）
 const SELECTION_MODIFIER_OPTIONS: KeyModifier[] = ['shift', 'ctrl', 'alt', 'meta']
+// 下拉可选的“取消选区/多光标”全局取消键预设（默认 Esc）
+const CANCEL_KEY_PRESETS: { id: string; binding: KeyBinding }[] = [
+  { id: 'escape', binding: { code: 'Escape', keyLabel: '⎋', modifiers: [] } },
+  { id: 'ctrl_g', binding: { code: 'KeyG', keyLabel: 'G', modifiers: ['ctrl'] } },
+  { id: 'ctrl_escape', binding: { code: 'Escape', keyLabel: '⎋', modifiers: ['ctrl'] } },
+  { id: 'alt_escape', binding: { code: 'Escape', keyLabel: '⎋', modifiers: ['alt'] } },
+  { id: 'shift_escape', binding: { code: 'Escape', keyLabel: '⎋', modifiers: ['shift'] } },
+]
 
 export const App: React.FC = () => {
   // 核心文档文本与多光标选区状态
@@ -77,10 +87,21 @@ export const App: React.FC = () => {
   const redoStackRef = useRef<EditorSnapshot[]>([])
   const lastTypingTimeRef = useRef<number>(0)
 
-  // IDEA 特色状态：可逆列扩展锚点、AST 缩小选区历史栈与运行时字体描述符
+  // IDEA 特色状态：可逆列扩展锚点、AST 缩小选区历史栈、内收括号历史栈与运行时字体描述符
   const columnCaretAnchorRef = useRef<ColumnCaretAnchor | null>(null)
   const selectionHistoryRef = useRef<SelectionRange[]>([])
+  const bracketHistoryRef = useRef<SelectionRange[]>([])
   const fontSpecRef = useRef<string>(DEFAULT_EDITOR_FONT_SPEC)
+
+  // 清理临时可逆导航状态（按需保留指定栈）
+  const resetTransientStacks = useCallback(
+    (keep: 'column' | 'selection' | 'bracket' | 'none' = 'none') => {
+      if (keep !== 'column') columnCaretAnchorRef.current = null
+      if (keep !== 'selection') selectionHistoryRef.current = []
+      if (keep !== 'bracket') bracketHistoryRef.current = []
+    },
+    [],
+  )
 
   // 焦点追踪与主动聚焦脉冲
   const [isEditorFocused, setIsEditorFocused] = useState<boolean>(true)
@@ -159,13 +180,12 @@ export const App: React.FC = () => {
 
       lastTypingTimeRef.current = groupTyping ? now : 0
       redoStackRef.current = []
-      columnCaretAnchorRef.current = null
-      selectionHistoryRef.current = []
+      resetTransientStacks()
 
       setText(nextText)
       setSelections(nextSelections)
     },
-    [text, selections],
+    [resetTransientStacks, selections, text],
   )
 
   // 撤销上一步编辑
@@ -173,24 +193,22 @@ export const App: React.FC = () => {
     const prev = undoStackRef.current.pop()
     if (!prev) return
     redoStackRef.current.push({ text, selections })
-    columnCaretAnchorRef.current = null
-    selectionHistoryRef.current = []
+    resetTransientStacks()
     setText(prev.text)
     setSelections(prev.selections)
     setLastActionTitle('撤销')
-  }, [text, selections])
+  }, [resetTransientStacks, selections, text])
 
   // 重做下一步编辑
   const handleRedo = useCallback(() => {
     const next = redoStackRef.current.pop()
     if (!next) return
     undoStackRef.current.push({ text, selections })
-    columnCaretAnchorRef.current = null
-    selectionHistoryRef.current = []
+    resetTransientStacks()
     setText(next.text)
     setSelections(next.selections)
     setLastActionTitle('重做')
-  }, [text, selections])
+  }, [resetTransientStacks, selections, text])
 
   // 聚焦编辑器隐藏输入域
   const focusEditor = useCallback(() => {
@@ -241,12 +259,11 @@ export const App: React.FC = () => {
     (index: number, matches: TextRange[]) => {
       const target = matches[index]
       if (!target) return
-      columnCaretAnchorRef.current = null
-      selectionHistoryRef.current = []
+      resetTransientStacks()
       setActiveSearchIndex(index)
       setSelections([{ anchor: target.start, active: target.end }])
     },
-    [],
+    [resetTransientStacks],
   )
 
   const handleFindNext = useCallback(() => {
@@ -310,7 +327,7 @@ export const App: React.FC = () => {
           openSearchBar(true)
           return
         case 'cloneCaretBelow': {
-          selectionHistoryRef.current = []
+          resetTransientStacks('column')
           const res = updateColumnCarets(
             'down',
             text,
@@ -324,7 +341,7 @@ export const App: React.FC = () => {
           return
         }
         case 'cloneCaretAbove': {
-          selectionHistoryRef.current = []
+          resetTransientStacks('column')
           const res = updateColumnCarets(
             'up',
             text,
@@ -338,8 +355,7 @@ export const App: React.FC = () => {
           return
         }
         case 'collapseToSingleCursor':
-          columnCaretAnchorRef.current = null
-          selectionHistoryRef.current = []
+          resetTransientStacks()
           setSelections([collapsed(primarySelection.active)])
           if (isSearchBarVisible) {
             setIsSearchBarVisible(false)
@@ -348,7 +364,7 @@ export const App: React.FC = () => {
           if (fromSidebar) focusEditor()
           return
         case 'expandSelection': {
-          columnCaretAnchorRef.current = null
+          resetTransientStacks('selection')
           const next = astEngine.expandedRange(primarySelection)
           if (next.anchor !== primarySelection.anchor || next.active !== primarySelection.active) {
             selectionHistoryRef.current.push(primarySelection)
@@ -358,7 +374,7 @@ export const App: React.FC = () => {
           return
         }
         case 'shrinkSelection': {
-          columnCaretAnchorRef.current = null
+          resetTransientStacks('selection')
           const prev = selectionHistoryRef.current.pop()
           if (prev) {
             setSelections([prev])
@@ -367,10 +383,10 @@ export const App: React.FC = () => {
           return
         }
         case 'jumpToEnclosingOpenBracket': {
-          columnCaretAnchorRef.current = null
-          selectionHistoryRef.current = []
+          resetTransientStacks('bracket')
           const openLoc = astEngine.enclosingOpenBracketLocation(primarySelection.active)
-          if (openLoc !== null) {
+          if (openLoc !== null && openLoc !== primarySelection.active) {
+            bracketHistoryRef.current.push(primarySelection)
             setSelections([
               extendSelection
                 ? { anchor: primarySelection.anchor, active: openLoc }
@@ -380,9 +396,17 @@ export const App: React.FC = () => {
           if (fromSidebar) focusEditor()
           return
         }
+        case 'jumpToInnerBracket': {
+          resetTransientStacks('bracket')
+          const prev = bracketHistoryRef.current.pop()
+          if (prev) {
+            setSelections([prev])
+          }
+          if (fromSidebar) focusEditor()
+          return
+        }
         case 'jumpToMatchingBracket': {
-          columnCaretAnchorRef.current = null
-          selectionHistoryRef.current = []
+          resetTransientStacks()
           const info = astEngine.matchingBracket(primarySelection.active)
           if (info) {
             setSelections([
@@ -395,38 +419,32 @@ export const App: React.FC = () => {
           return
         }
         case 'moveToLineStart':
-          columnCaretAnchorRef.current = null
-          selectionHistoryRef.current = []
+          resetTransientStacks()
           setSelections(moveToLineStart(text, normSelections, extendSelection))
           if (fromSidebar) focusEditor()
           return
         case 'moveToLineEnd':
-          columnCaretAnchorRef.current = null
-          selectionHistoryRef.current = []
+          resetTransientStacks()
           setSelections(moveToLineEnd(text, normSelections, extendSelection))
           if (fromSidebar) focusEditor()
           return
         case 'moveToFileStart':
-          columnCaretAnchorRef.current = null
-          selectionHistoryRef.current = []
+          resetTransientStacks()
           setSelections(moveToFileStart(text, normSelections, extendSelection))
           if (fromSidebar) focusEditor()
           return
         case 'moveToFileEnd':
-          columnCaretAnchorRef.current = null
-          selectionHistoryRef.current = []
+          resetTransientStacks()
           setSelections(moveToFileEnd(text, normSelections, extendSelection))
           if (fromSidebar) focusEditor()
           return
         case 'moveWordLeft':
-          columnCaretAnchorRef.current = null
-          selectionHistoryRef.current = []
+          resetTransientStacks()
           setSelections(moveWordLeft(text, normSelections, extendSelection))
           if (fromSidebar) focusEditor()
           return
         case 'moveWordRight':
-          columnCaretAnchorRef.current = null
-          selectionHistoryRef.current = []
+          resetTransientStacks()
           setSelections(moveWordRight(text, normSelections, extendSelection))
           if (fromSidebar) focusEditor()
           return
@@ -586,11 +604,13 @@ export const App: React.FC = () => {
   ])
 
   // 编辑器内部直传回调（鼠标、打字、退格、换行、箭头、剪贴板）
-  const handleSelectionsChange = useCallback((next: SelectionRange[]) => {
-    columnCaretAnchorRef.current = null
-    selectionHistoryRef.current = []
-    setSelections(next)
-  }, [])
+  const handleSelectionsChange = useCallback(
+    (next: SelectionRange[]) => {
+      resetTransientStacks()
+      setSelections(next)
+    },
+    [resetTransientStacks],
+  )
 
   const handleTextInput = useCallback(
     (inserted: string) => {
@@ -631,27 +651,24 @@ export const App: React.FC = () => {
 
   const handleHorizontalArrow = useCallback(
     (direction: 'left' | 'right', extend: boolean) => {
-      columnCaretAnchorRef.current = null
-      selectionHistoryRef.current = []
+      resetTransientStacks()
       setSelections(moveHorizontally(direction, text, normSelections, extend))
     },
-    [normSelections, text],
+    [normSelections, resetTransientStacks, text],
   )
 
   const handleVerticalArrow = useCallback(
     (direction: 'up' | 'down', extend: boolean) => {
-      columnCaretAnchorRef.current = null
-      selectionHistoryRef.current = []
+      resetTransientStacks()
       setSelections(moveVertically(direction, text, normSelections, extend, fontSpecRef.current))
     },
-    [normSelections, text],
+    [normSelections, resetTransientStacks, text],
   )
 
   const handleSelectAll = useCallback(() => {
-    columnCaretAnchorRef.current = null
-    selectionHistoryRef.current = []
+    resetTransientStacks()
     setSelections([{ anchor: 0, active: text.length }])
-  }, [text.length])
+  }, [resetTransientStacks, text.length])
 
   const handleCutSelection = useCallback(() => {
     const hasSelection = normSelections.some((sel) => sel.anchor !== sel.active)
@@ -881,7 +898,46 @@ export const App: React.FC = () => {
             </select>
           </div>
 
-          {renderSidebarCommandRow(COMMAND_META_MAP.collapseToSingleCursor)}
+          <div className="idea-sidebar-select-row">
+            <button
+              type="button"
+              className="idea-sidebar-action"
+              onClick={() => executeCommand('collapseToSingleCursor', true)}
+            >
+              <span className="idea-sidebar-item-title">取消选区/多光标</span>
+            </button>
+            <select
+              className="idea-select idea-select-sm"
+              aria-label="取消选区/多光标"
+              value={
+                CANCEL_KEY_PRESETS.find((p) =>
+                  isSameKeyBinding(bindings.collapseToSingleCursor, p.binding),
+                )?.id ?? ''
+              }
+              onChange={(e) => {
+                const preset = CANCEL_KEY_PRESETS.find((p) => p.id === e.target.value)
+                setKeymapConfig((prev) => {
+                  const nextBindings = { ...prev.bindings }
+                  if (preset) {
+                    nextBindings.collapseToSingleCursor = preset.binding
+                  } else {
+                    delete nextBindings.collapseToSingleCursor
+                  }
+                  const next: KeymapConfig = { ...prev, bindings: nextBindings }
+                  saveKeymapConfig(next)
+                  return next
+                })
+                focusEditor()
+              }}
+            >
+              {CANCEL_KEY_PRESETS.map((preset) => (
+                <option key={preset.id} value={preset.id}>
+                  {preset.id === 'escape' ? '⎋ Esc' : formatKeyBinding(preset.binding)}
+                </option>
+              ))}
+              <option value="">无（关闭）</option>
+            </select>
+          </div>
 
           {COMMAND_GROUPS.map((group) => {
             const cmds = EDITOR_COMMANDS.filter((c) => c.group === group)
