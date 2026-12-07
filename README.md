@@ -2,9 +2,9 @@
 
 ## 简介
 
-这个 Demo 用零第三方编辑器内核、零 UI 组件库的纯 **`React + TypeScript`** 技术栈，在浏览器中实现一套具备 IntelliJ IDEA 交互习惯的代码编辑器。
+这个 Demo 以自研纯 **`React + TypeScript`** 编辑器内核为核心，将语言解析与格式化抽象为**可拔插扩展**：默认不接外部扩展时也可作为纯文本 IDEA 风格编辑器独立运行；挂载 Tree-sitter（`web-tree-sitter`）与 Prettier 插件后即获得多语言语法树与格式化能力。
 
-包含行级编辑、注释切换、代码格式化、跳转到指定行、文件结构大纲（`⌘F12` 无搜索框直显全部字段）与大纲字段上下跳转（`⌃↑`/`⌃↓`）、`TypeScript / Python / Go / Markdown / 纯文本` 多示例切换、可逆多光标列扩展、多光标匹配选择（下一个/回退/全部）、纯 TypeScript 词法与 AST 语法着色、AST 逐层扩缩选区、感知注释与字符串的括号跳转、选中文本全篇高亮、内嵌查找替换以及右侧就地快捷键设置。
+包含行级编辑、注释切换、Prettier 代码格式化、跳转到指定行、文件结构大纲（`⌘F12` 无搜索框直显全部字段）与大纲字段上下跳转（`⌃↑`/`⌃↓`）、`TypeScript / Python / Go / Markdown / 纯文本` 多示例切换、可逆多光标列扩展、多光标匹配选择（下一个/回退/全部）、Tree-sitter 查询高亮与 AST 逐层扩缩选区、感知注释与字符串的括号跳转、选中文本全篇高亮、内嵌查找替换以及右侧就地快捷键设置。
 
 ## 快速开始
 
@@ -33,7 +33,9 @@ pnpm run dev
 
 1. **关键概念与架构分工**
    - **纯 React 自研编辑器表面（`IdeaEditor`）**：不使用 Monaco 或 CodeMirror，而是用等宽字体画布结合离屏 Canvas 2D `measureText` 精确测量中英文混排的像素坐标，叠加当前行、全篇同词匹配、查找命中、配对括号、选区与多光标闪烁层，并让隐藏 `<textarea>` 实时跟随主光标以准确承载中文输入法候选窗。
-   - **纯 TypeScript 词法、AST 与多语言分析引擎（`TsAstEngine` & `languageEngine`）**：手写 TypeScript 词法分析器（支持模板字符串 `${...}` 嵌套插值）与递归下降解析器，并为 Python、Go、Markdown 与纯文本提供统一分析接口；Markdown 支持各级标题大纲与章节级扩选（同时屏蔽围栏代码块内的 `#` 号），纯文本则按「词 -> 行 -> 自然段落 -> 全文」扩选且不假定任何语法标记。
+   - **可拔插语言与格式化架构（`editorPlugins` & `plainTextPlugin`）**：核心编辑层仅依赖 `LanguageAnalyzer` 与 `DocumentFormatterPlugin` 接口；内置的纯文本插件零第三方依赖，在拔掉所有扩展时自动作为纯净的纯文本 IDEA 编辑器运行。
+   - **Tree-sitter 多语言解析插件（`src/plugins/treeSitter`）**：基于 `web-tree-sitter` 在浏览器内按需加载 TypeScript、Python、Go、Markdown（含 `markdown_inline` 与围栏代码块注入）`.wasm` 语法包，直接运行官方 `highlights.scm` 产出高亮，并基于具体语法树统一驱动 `⌘E` AST 扩选、注释/字符串括号隔离以及 `⌘F12` / `⌃↑↓` 大纲导航。
+   - **Prettier 浏览器端格式化插件（`prettierFormatterPlugin`）**：使用 `prettier/standalone` 及其 TypeScript / ESTree / Markdown 插件与 `formatWithCursor` 直接在前端格式化并精确回算光标位置（无 Prettier 官方插件的语言与纯文本自动退化为清理行尾空白）。
    - **纯函数式文本变换引擎（`textEditingEngine`）**：无副作用计算多光标下的 Smart Home、词边界跳转、删行/复制行/拆行/合并行/上下移行、多光标输入退格换行以及 IDEA 可逆列扩展区间。
 
 2. **核心原理**
@@ -45,8 +47,10 @@ pnpm run dev
 
 3. **关键代码解读**
    - `src/engine/textEditingEngine.ts`：Smart Home、词边界导航、行编辑、注释切换、多光标匹配选择（下一个/全部）与可逆列光标核心算法。
-   - `src/engine/codeFormatter.ts`：基于词法流的轻量 TypeScript 代码格式化（跳过注释与字符串内容，统一缩进、操作符空格与空行）。
-   - `src/engine/tsAstEngine.ts` 与 `src/engine/languageEngine.ts`：TypeScript 词法/AST/大纲提取，以及面向 Python、Go 和纯文本的统一语言分析器接口。
+   - `src/engine/editorPlugins.ts` 与 `src/engine/astUtils.ts`：可拔插能力注册表与通用括号匹配、选区挑选及空白清理工具。
+   - `src/plugins/plainTextPlugin.ts`：内置纯文本分析器与插件（无任何第三方依赖）。
+   - `src/plugins/treeSitter/`：Tree-sitter WASM 运行时、官方 `highlights.scm` 查询以及多语言/Markdown 双树注入分析器。
+   - `src/plugins/prettierFormatterPlugin.ts`：基于 `prettier/standalone` 的可拔插格式化器。
    - `src/components/OutlinePopover.tsx` 与 `src/components/GotoLineBar.tsx`：无搜索框直接列出全部符号/字段的大纲弹窗与 `⌘G` 跳转行输入条。
    - `src/editor/textMeasure.ts`：基于 Canvas 2D 的中英文混排像素测量与行内高亮矩形计算。
    - `src/components/IdeaEditor.tsx`：纯 React 多图层渲染、鼠标点选/拖选/Alt+点击增删光标与输入法组合态处理。
@@ -54,8 +58,8 @@ pnpm run dev
    - `src/App.tsx`：协调编辑器状态、撤销/重做栈、内嵌查找替换栏、右侧就地快捷键面板与全局按键分发。
 
 4. **性能特点与大文件优化方向**
-   - 当前设计以几百行以内代码即时响应与结构简洁为主：`Canvas 2D measureText` 不触发 DOM 回流，单行光标定位二分查找仅需数次测量；但文本变更时 `maxLineWidth` 会全量扫描行宽、DOM 未启用虚拟滚动，且 `TsAstEngine` 会全量重析。
+   - 当前设计以几百行以内代码即时响应与结构简洁为主：`Canvas 2D measureText` 不触发 DOM 回流，单行光标定位二分查找仅需数次测量；语言 `.wasm` 首次切换时按需异步加载，加载后同页缓存；但 DOM 未启用虚拟滚动，且每次文本变化暂以整串重析为主。
    - 若需扩展至数千行以上大文件，可按以下方向优化：
      - **纯 ASCII 快路径与字符宽度缓存**：由于样式已禁用连字（`font-variant-ligatures: none`），等宽字体下所有 ASCII 字符宽度相同，纯 ASCII 行可用 `col * asciiWidth` 在 O(1) 内算出偏移；含中文等非 ASCII 字符时可缓存单字符宽度避免重复整形。
      - **行级增量测量与虚拟滚动**：仅对内容变更的行重算宽度更新滚动区域，并只渲染可视窗口及其上下缓冲区内的代码行。
-     - **增量词法/语法更新**：对多行文档改为按变更行范围局部增量更新 AST 与高亮区间。
+     - **Tree-sitter 增量解析与可视区 Query 裁剪**：配合 `tree.edit(...)` 与 `query.captures(root, { startPosition, endPosition })` 仅重析、重绘可视窗口范围。

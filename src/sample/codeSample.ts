@@ -1,7 +1,5 @@
 // src/sample/codeSample.ts
-// 提供 TypeScript、Python、Go 与纯文本四套开箱即用示例文本，方便对比各语言与纯文本下的编辑体验
-
-import { LanguageMode } from '../types/editor'
+// 提供 TypeScript、Python、Go、Markdown 与纯文本五套开箱即用示例文本
 
 // TypeScript 示例源码
 export const INITIAL_CODE_SAMPLE = `// 示例：包含 (注释里的假括号) 与嵌套结构，用于测试 AST 与括号跳转
@@ -218,35 +216,3 @@ export const PLAIN_TEXT_SAMPLE = `今天下午和产品、客户端同学一起�
 1. 把光标停在任意单词里连续按 Cmd+E，会按「词 -> 整行 -> 整段 -> 全文」逐层扩大选区。
 2. 按 Cmd+D 复制当前行、Cmd+Y 删除当前行、Opt+Up/Down 上下移动一整行，或者用 Cmd+G 跳转到任意行。
 `
-
-// 语言元信息配置表（名称、示例文件名与默认内容）
-export const LANGUAGE_SAMPLES: Record<
-  LanguageMode,
-  { label: string; fileName: string; sample: string }
-> = {
-  typescript: {
-    label: 'TypeScript',
-    fileName: 'taskFormatter.ts',
-    sample: INITIAL_CODE_SAMPLE,
-  },
-  python: {
-    label: 'Python',
-    fileName: 'task_formatter.py',
-    sample: PYTHON_CODE_SAMPLE,
-  },
-  go: {
-    label: 'Go',
-    fileName: 'task_formatter.go',
-    sample: GO_CODE_SAMPLE,
-  },
-  markdown: {
-    label: 'Markdown',
-    fileName: 'guide.md',
-    sample: MARKDOWN_SAMPLE,
-  },
-  text: {
-    label: '纯文本',
-    fileName: 'notes.txt',
-    sample: PLAIN_TEXT_SAMPLE,
-  },
-}

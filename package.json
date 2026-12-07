@@ -8,8 +8,10 @@
     "build": "tsc && vite build"
   },
   "dependencies": {
+    "prettier": "^3.10.2",
     "react": "^19.1.0",
-    "react-dom": "^19.1.0"
+    "react-dom": "^19.1.0",
+    "web-tree-sitter": "^0.27.2"
   },
   "devDependencies": {
     "@types/react": "^19.1.0",

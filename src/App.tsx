@@ -7,7 +7,10 @@ import { IdeaEditor } from './components/IdeaEditor'
 import { OutlinePopover } from './components/OutlinePopover'
 import { SearchBar } from './components/SearchBar'
 import { DEFAULT_EDITOR_FONT_SPEC } from './editor/textMeasure'
-import { createLanguageAnalyzer } from './engine/languageEngine'
+import {
+  createEditorPluginRegistry,
+  EditorPluginOptions,
+} from './engine/editorPlugins'
 import {
   collapsed,
   computeLineBounds,
@@ -42,6 +45,8 @@ import {
   toOrderedRange,
   updateColumnCarets,
 } from './engine/textEditingEngine'
+import { createPrettierFormatterPlugin } from './plugins/prettierFormatterPlugin'
+import { createTreeSitterLanguagePlugins } from './plugins/treeSitter'
 import {
   COMMAND_META_MAP,
   EDITOR_COMMANDS,
@@ -58,7 +63,6 @@ import {
   matchCommandWithSelection,
   saveKeymapConfig,
 } from './keymap/keymapStore'
-import { LANGUAGE_SAMPLES } from './sample/codeSample'
 import {
   COMMAND_GROUPS,
   ColumnCaretAnchor,
@@ -84,12 +88,36 @@ const CANCEL_KEY_PRESETS: { id: string; binding: KeyBinding }[] = [
   { id: 'shift_escape', binding: { code: 'Escape', keyLabel: '⎋', modifiers: ['shift'] } },
 ]
 
-export const App: React.FC = () => {
-  // 当前展示语言（TypeScript / Python / Go / 纯文本）与核心文档文本
-  const [languageMode, setLanguageMode] = useState<LanguageMode>('typescript')
-  const [text, setText] = useState<string>(LANGUAGE_SAMPLES.typescript.sample)
+// 默认可拔插扩展清单（按需拔掉任意插件即只保留纯文本核心能力）
+const createDefaultEditorPlugins = (): EditorPluginOptions => ({
+  languages: createTreeSitterLanguagePlugins(),
+  formatters: [createPrettierFormatterPlugin()],
+})
+
+export interface AppProps {
+  plugins?: EditorPluginOptions
+}
+
+export const App: React.FC<AppProps> = ({ plugins }) => {
+  // 注册可拔插语言与格式化能力（始终内置纯文本兜底）
+  const pluginRegistry = useMemo(
+    () => createEditorPluginRegistry(plugins ?? createDefaultEditorPlugins()),
+    [plugins],
+  )
+
+  // 当前展示语言（默认取注册表首项，若未配置任何外部插件则自动进入纯文本模式）与文档内容
+  const [languageMode, setLanguageMode] = useState<LanguageMode>(() => pluginRegistry.defaultMode)
+  const [text, setText] = useState<string>(
+    () => pluginRegistry.getLanguage(pluginRegistry.defaultMode).sample,
+  )
   const [selections, setSelections] = useState<SelectionRange[]>([collapsed(0)])
   const [lastActionTitle, setLastActionTitle] = useState<string>('就绪')
+  const [parserRevision, setParserRevision] = useState<number>(0)
+
+  const latestTextRef = useRef<string>(text)
+  latestTextRef.current = text
+  const latestModeRef = useRef<LanguageMode>(languageMode)
+  latestModeRef.current = languageMode
 
   // 撤销与重做栈
   const undoStackRef = useRef<EditorSnapshot[]>([])
@@ -136,12 +164,31 @@ export const App: React.FC = () => {
   const { bindings, selectionModifier } = keymapConfig
   const [recordingCommand, setRecordingCommand] = useState<EditorCommandId | null>(null)
 
-  // 语言分析引擎实例：随 languageMode 重建，并随 text 同步重析语法高亮与大纲
-  const astEngine = useMemo(() => createLanguageAnalyzer(languageMode), [languageMode])
+  // 当前活跃语言元数据
+  const activeLanguageMeta = useMemo(
+    () => pluginRegistry.getLanguage(languageMode),
+    [pluginRegistry, languageMode],
+  )
+
+  // 语言分析引擎实例：随 languageMode 重建，WASM 加载完成后通过 parserRevision 触发重算
+  const astEngine = useMemo(
+    () =>
+      pluginRegistry.createAnalyzer(languageMode, () => {
+        setParserRevision((rev) => rev + 1)
+      }),
+    [languageMode, pluginRegistry],
+  )
+
+  useEffect(() => {
+    astEngine.revive?.()
+    return () => astEngine.dispose?.()
+  }, [astEngine])
+
   const syntaxSpans = useMemo(() => {
+    void parserRevision
     astEngine.parse(text)
     return astEngine.highlightSpans()
-  }, [astEngine, text])
+  }, [astEngine, parserRevision, text])
 
   const outlineItems = useMemo(() => {
     void syntaxSpans
@@ -384,8 +431,8 @@ export const App: React.FC = () => {
   // 切换展示语言/纯文本并载入对应示例（同时清空撤销栈与浮层）
   const handleChangeLanguage = useCallback(
     (nextMode: LanguageMode) => {
-      const sampleMeta = LANGUAGE_SAMPLES[nextMode]
-      setLanguageMode(nextMode)
+      const sampleMeta = pluginRegistry.getLanguage(nextMode)
+      setLanguageMode(sampleMeta.id)
       setText(sampleMeta.sample)
       setSelections([collapsed(0)])
       undoStackRef.current = []
@@ -398,7 +445,7 @@ export const App: React.FC = () => {
       setLastActionTitle(`切换语言: ${sampleMeta.label}`)
       focusEditor()
     },
-    [focusEditor, resetTransientStacks],
+    [focusEditor, pluginRegistry, resetTransientStacks],
   )
 
   // 统一执行全部 IDEA 风格编辑器命令（支持光标跳转命令同时延伸选区）
@@ -676,9 +723,24 @@ export const App: React.FC = () => {
           return
         }
         case 'formatCode': {
-          const res = astEngine.formatCode(text, normSelections)
-          commitEdit(res.text, res.selections)
-          if (fromSidebar) focusEditor()
+          const snapshotText = text
+          const snapshotMode = languageMode
+          const snapshotSelections = normSelections
+          void pluginRegistry
+            .formatDocument(snapshotMode, snapshotText, snapshotSelections)
+            .then((res) => {
+              if (latestTextRef.current !== snapshotText || latestModeRef.current !== snapshotMode) {
+                return
+              }
+              commitEdit(res.text, res.selections)
+              setLastActionTitle(res.formatterTitle)
+              if (fromSidebar) focusEditor()
+            })
+            .catch(() => {
+              if (latestTextRef.current === snapshotText && latestModeRef.current === snapshotMode) {
+                setLastActionTitle('格式化失败：当前内容存在语法错误')
+              }
+            })
           return
         }
       }
@@ -690,10 +752,12 @@ export const App: React.FC = () => {
       isGotoLineVisible,
       isOutlineVisible,
       isSearchBarVisible,
+      languageMode,
       normSelections,
       openGotoLineBar,
       openSearchBar,
       outlineItems,
+      pluginRegistry,
       primarySelection,
       resetTransientStacks,
       text,
@@ -702,11 +766,11 @@ export const App: React.FC = () => {
 
   // 重置当前语言示例代码与全部编辑器状态
   const handleResetSample = useCallback(() => {
-    commitEdit(LANGUAGE_SAMPLES[languageMode].sample, [collapsed(0)])
+    commitEdit(activeLanguageMeta.sample, [collapsed(0)])
     setIsOutlineVisible(false)
     setLastActionTitle('已重置示例')
     focusEditor()
-  }, [commitEdit, focusEditor, languageMode])
+  }, [activeLanguageMeta.sample, commitEdit, focusEditor])
 
   // 全局物理按键拦截器：同时承担快捷键录制与 IDEA 快捷命令分发
   useEffect(() => {
@@ -1003,9 +1067,9 @@ export const App: React.FC = () => {
           value={languageMode}
           onChange={(e) => handleChangeLanguage(e.target.value as LanguageMode)}
         >
-          {(Object.keys(LANGUAGE_SAMPLES) as LanguageMode[]).map((mode) => (
-            <option key={mode} value={mode}>
-              {LANGUAGE_SAMPLES[mode].label}
+          {pluginRegistry.languages.map((lang) => (
+            <option key={lang.id} value={lang.id}>
+              {lang.label}
             </option>
           ))}
         </select>
@@ -1030,7 +1094,7 @@ export const App: React.FC = () => {
       {/* 文件大纲浮层弹窗（无搜索框，直接列出全部符号/字段） */}
       {isOutlineVisible && (
         <OutlinePopover
-          fileName={LANGUAGE_SAMPLES[languageMode].fileName}
+          fileName={activeLanguageMeta.fileName}
           shortcutLabel={bindings.showOutline ? formatKeyBinding(bindings.showOutline) : ''}
           items={outlineItems}
           currentOffset={primarySelection.active}

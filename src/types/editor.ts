@@ -90,8 +90,8 @@ export const COMMAND_GROUPS: EditorCommandGroup[] = [
   '查找与替换',
 ]
 
-// 支持的编辑器语言模式
-export type LanguageMode = 'typescript' | 'python' | 'go' | 'markdown' | 'text'
+// 编辑器语言/文本模式标识（支持通过插件动态扩展，内置始终包含 'text'）
+export type LanguageMode = string
 
 // 代码大纲符号类别
 export type OutlineItemKind =
