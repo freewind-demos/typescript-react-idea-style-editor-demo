@@ -4,11 +4,12 @@
 import {
   BracketMatchInfo,
   HighlightSpan,
+  OutlineItem,
   SelectionRange,
   SyntaxTokenCategory,
   TextRange,
 } from '../types/editor'
-import { clampOffset, toOrderedRange, wordRangeAt } from './textEditingEngine'
+import { clampOffset, lineAndColumn, toOrderedRange, wordRangeAt } from './textEditingEngine'
 
 // 词法单元类型
 export type TokenKind =
@@ -1159,64 +1160,65 @@ export class TsAstEngine {
     return { anchor: picked.start, active: picked.end }
   }
 
-  // 跳到当前光标前最近一个未被闭合的外层左括号（跳过注释与字符串文本）
-  enclosingOpenBracketLocation(offset: number): number | null {
-    const limit = clampOffset(offset, this.source.length)
-    let depthRound = 0
-    let depthSquare = 0
-    let depthCurly = 0
+  // 提取当前 TypeScript 文件大纲（含接口、类、字段、方法、函数与顶层变量）
+  outlineItems(): OutlineItem[] {
+    const items: OutlineItem[] = []
+    let seq = 0
 
-    for (let idx = limit - 1; idx >= 0; idx -= 1) {
-      if (this.isInsideNonCode(idx)) {
-        continue
-      }
-      const ch = this.source[idx]
-      if (ch === ')') depthRound += 1
-      else if (ch === '(') {
-        if (depthRound === 0) return idx
-        depthRound -= 1
-      } else if (ch === ']') depthSquare += 1
-      else if (ch === '[') {
-        if (depthSquare === 0) return idx
-        depthSquare -= 1
-      } else if (ch === '}') depthCurly += 1
-      else if (ch === '{') {
-        if (depthCurly === 0) return idx
-        depthCurly -= 1
+    const pushItem = (nameNode: AstNode | undefined, kind: OutlineItem['kind'], depth: number) => {
+      if (!nameNode || nameNode.end <= nameNode.start) return
+      const name = this.source.slice(nameNode.start, nameNode.end)
+      const line = lineAndColumn(nameNode.start, this.source).line + 1
+      seq += 1
+      items.push({ id: `ts-${seq}`, name, kind, depth, offset: nameNode.start, line })
+    }
+
+    const visitTopLevel = (stmt: AstNode) => {
+      const target = stmt.type === 'export_statement' ? stmt.children[0] : stmt
+      if (!target) return
+
+      if (target.type === 'interface_declaration') {
+        pushItem(target.children.find((c) => c.type === 'type_identifier'), 'interface', 0)
+        const body = target.children.find((c) => c.type === 'interface_body')
+        for (const member of body?.children ?? []) {
+          pushItem(member.children.find((c) => c.type === 'property_identifier'), 'property', 1)
+        }
+      } else if (target.type === 'class_declaration') {
+        pushItem(target.children.find((c) => c.type === 'type_identifier'), 'class', 0)
+        const body = target.children.find((c) => c.type === 'class_body')
+        for (const member of body?.children ?? []) {
+          const nameNode = member.children.find((c) => c.type === 'property_identifier')
+          if (member.type === 'property_definition') {
+            pushItem(nameNode, 'property', 1)
+          } else if (member.type === 'method_definition' || member.type === 'constructor_declaration') {
+            pushItem(nameNode, 'method', 1)
+          }
+        }
+      } else if (target.type === 'type_alias_declaration') {
+        pushItem(target.children.find((c) => c.type === 'type_identifier'), 'interface', 0)
+      } else if (target.type === 'function_declaration') {
+        pushItem(target.children.find((c) => c.type === 'identifier'), 'function', 0)
+      } else if (target.type === 'lexical_declaration') {
+        const decl = target.children.find((c) => c.type === 'variable_declarator')
+        pushItem(decl?.children.find((c) => c.type === 'identifier'), 'variable', 0)
       }
     }
 
-    return null
+    for (const stmt of this.rootNode.children) {
+      visitTopLevel(stmt)
+    }
+
+    return items
+  }
+
+  // 跳到当前光标前最近一个未被闭合的外层左括号（跳过注释与字符串文本）
+  enclosingOpenBracketLocation(offset: number): number | null {
+    return findEnclosingOpenBracket(offset, this.source, this.nonCodeRanges)
   }
 
   // 检测光标处或左侧一格的括号，并计算配对括号位置与跳转目标（跳过注释与字符串）
   matchingBracket(offset: number): BracketMatchInfo | null {
-    if (this.source.length === 0) return null
-    const safe = clampOffset(offset, this.source.length)
-    const candidates = [safe, safe - 1].filter((p) => p >= 0 && p < this.source.length)
-
-    for (const pos of candidates) {
-      if (this.isInsideNonCode(pos)) {
-        continue
-      }
-      const ch = this.source[pos]
-      const openPair = this.openPairFor(ch)
-      if (openPair) {
-        const closePos = this.findMatchingForward(pos, openPair[0], openPair[1])
-        if (closePos !== null) {
-          return { openLocation: pos, closeLocation: closePos, targetLocation: closePos }
-        }
-      }
-      const closePair = this.closePairFor(ch)
-      if (closePair) {
-        const openPos = this.findMatchingBackward(pos, closePair[0], closePair[1])
-        if (openPos !== null) {
-          return { openLocation: openPos, closeLocation: pos, targetLocation: openPos }
-        }
-      }
-    }
-
-    return null
+    return findMatchingBracketInSource(offset, this.source, this.nonCodeRanges)
   }
 
   // 查找完全覆盖 [start, end] 的最深 AST 子节点
@@ -1234,50 +1236,115 @@ export class TsAstEngine {
     }
     return node
   }
+}
 
-  private isInsideNonCode(offset: number): boolean {
-    return this.nonCodeRanges.some((r) => offset >= r.start && offset < r.end)
+// 公共辅助：判断偏移量是否落入非代码区间（注释或字符串正文）
+function isOffsetInsideRanges(offset: number, ranges: readonly TextRange[]): boolean {
+  return ranges.some((r) => offset >= r.start && offset < r.end)
+}
+
+// 公共括号跳转：跳到当前光标前最近一个未被闭合的外层左括号
+export function findEnclosingOpenBracket(
+  offset: number,
+  source: string,
+  nonCodeRanges: readonly TextRange[],
+): number | null {
+  const limit = clampOffset(offset, source.length)
+  let depthRound = 0
+  let depthSquare = 0
+  let depthCurly = 0
+
+  for (let idx = limit - 1; idx >= 0; idx -= 1) {
+    if (isOffsetInsideRanges(idx, nonCodeRanges)) continue
+    const ch = source[idx]
+    if (ch === ')') depthRound += 1
+    else if (ch === '(') {
+      if (depthRound === 0) return idx
+      depthRound -= 1
+    } else if (ch === ']') depthSquare += 1
+    else if (ch === '[') {
+      if (depthSquare === 0) return idx
+      depthSquare -= 1
+    } else if (ch === '}') depthCurly += 1
+    else if (ch === '{') {
+      if (depthCurly === 0) return idx
+      depthCurly -= 1
+    }
   }
 
-  private openPairFor(ch: string): [string, string] | null {
-    if (ch === '(') return ['(', ')']
-    if (ch === '[') return ['[', ']']
-    if (ch === '{') return ['{', '}']
-    return null
-  }
+  return null
+}
 
-  private closePairFor(ch: string): [string, string] | null {
-    if (ch === ')') return ['(', ')']
-    if (ch === ']') return ['[', ']']
-    if (ch === '}') return ['{', '}']
-    return null
-  }
+// 公共括号匹配：检测光标处或左侧一格括号的配对位置与跳转目标
+export function findMatchingBracketInSource(
+  offset: number,
+  source: string,
+  nonCodeRanges: readonly TextRange[],
+): BracketMatchInfo | null {
+  if (source.length === 0) return null
+  const safe = clampOffset(offset, source.length)
+  const candidates = [safe, safe - 1].filter((p) => p >= 0 && p < source.length)
 
-  private findMatchingForward(start: number, open: string, close: string): number | null {
-    let depth = 0
-    for (let idx = start; idx < this.source.length; idx += 1) {
-      if (this.isInsideNonCode(idx)) continue
-      const ch = this.source[idx]
-      if (ch === open) depth += 1
-      else if (ch === close) {
-        depth -= 1
-        if (depth === 0) return idx
+  for (const pos of candidates) {
+    if (isOffsetInsideRanges(pos, nonCodeRanges)) continue
+    const ch = source[pos]
+    const openPair =
+      ch === '(' ? ['(', ')'] : ch === '[' ? ['[', ']'] : ch === '{' ? ['{', '}'] : null
+    if (openPair) {
+      let depth = 0
+      for (let idx = pos; idx < source.length; idx += 1) {
+        if (isOffsetInsideRanges(idx, nonCodeRanges)) continue
+        if (source[idx] === openPair[0]) depth += 1
+        else if (source[idx] === openPair[1]) {
+          depth -= 1
+          if (depth === 0) {
+            return { openLocation: pos, closeLocation: idx, targetLocation: idx }
+          }
+        }
       }
     }
-    return null
-  }
 
-  private findMatchingBackward(start: number, open: string, close: string): number | null {
-    let depth = 0
-    for (let idx = start; idx >= 0; idx -= 1) {
-      if (this.isInsideNonCode(idx)) continue
-      const ch = this.source[idx]
-      if (ch === close) depth += 1
-      else if (ch === open) {
-        depth -= 1
-        if (depth === 0) return idx
+    const closePair =
+      ch === ')' ? ['(', ')'] : ch === ']' ? ['[', ']'] : ch === '}' ? ['{', '}'] : null
+    if (closePair) {
+      let depth = 0
+      for (let idx = pos; idx >= 0; idx -= 1) {
+        if (isOffsetInsideRanges(idx, nonCodeRanges)) continue
+        if (source[idx] === closePair[1]) depth += 1
+        else if (source[idx] === closePair[0]) {
+          depth -= 1
+          if (depth === 0) {
+            return { openLocation: idx, closeLocation: pos, targetLocation: idx }
+          }
+        }
       }
     }
-    return null
   }
+
+  return null
+}
+
+// 公共扩选挑选器：从候选范围集合中选出严格大于当前选区的最小覆盖区间
+export function pickExpandedCandidate(
+  selection: SelectionRange,
+  candidates: readonly TextRange[],
+  sourceLength: number,
+): SelectionRange {
+  const ordered = toOrderedRange(selection, sourceLength)
+  const currentLen = ordered.end - ordered.start
+  const strictlyLarger = candidates
+    .filter(
+      (c) =>
+        c.start <= ordered.start &&
+        c.end >= ordered.end &&
+        c.end - c.start > currentLen,
+    )
+    .sort((a, b) => {
+      const lenA = a.end - a.start
+      const lenB = b.end - b.start
+      return lenA !== lenB ? lenA - lenB : b.start - a.start
+    })
+
+  const picked = strictlyLarger[0]
+  return picked ? { anchor: picked.start, active: picked.end } : selection
 }

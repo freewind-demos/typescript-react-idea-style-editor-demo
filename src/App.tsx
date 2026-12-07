@@ -4,9 +4,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { GotoLineBar } from './components/GotoLineBar'
 import { IdeaEditor } from './components/IdeaEditor'
+import { OutlinePopover } from './components/OutlinePopover'
 import { SearchBar } from './components/SearchBar'
 import { DEFAULT_EDITOR_FONT_SPEC } from './editor/textMeasure'
-import { formatTypeScriptCode } from './engine/codeFormatter'
+import { createLanguageAnalyzer } from './engine/languageEngine'
 import {
   collapsed,
   computeLineBounds,
@@ -41,7 +42,6 @@ import {
   toOrderedRange,
   updateColumnCarets,
 } from './engine/textEditingEngine'
-import { TsAstEngine } from './engine/tsAstEngine'
 import {
   COMMAND_META_MAP,
   EDITOR_COMMANDS,
@@ -58,7 +58,7 @@ import {
   matchCommandWithSelection,
   saveKeymapConfig,
 } from './keymap/keymapStore'
-import { INITIAL_CODE_SAMPLE } from './sample/codeSample'
+import { LANGUAGE_SAMPLES } from './sample/codeSample'
 import {
   COMMAND_GROUPS,
   ColumnCaretAnchor,
@@ -66,6 +66,8 @@ import {
   EditorSnapshot,
   KeyBinding,
   KeyModifier,
+  LanguageMode,
+  OutlineItem,
   SelectionRange,
   TextRange,
 } from './types/editor'
@@ -83,8 +85,9 @@ const CANCEL_KEY_PRESETS: { id: string; binding: KeyBinding }[] = [
 ]
 
 export const App: React.FC = () => {
-  // 核心文档文本与多光标选区状态
-  const [text, setText] = useState<string>(INITIAL_CODE_SAMPLE)
+  // 当前展示语言（TypeScript / Python / Go / 纯文本）与核心文档文本
+  const [languageMode, setLanguageMode] = useState<LanguageMode>('typescript')
+  const [text, setText] = useState<string>(LANGUAGE_SAMPLES.typescript.sample)
   const [selections, setSelections] = useState<SelectionRange[]>([collapsed(0)])
   const [lastActionTitle, setLastActionTitle] = useState<string>('就绪')
 
@@ -123,21 +126,27 @@ export const App: React.FC = () => {
   const [activeSearchIndex, setActiveSearchIndex] = useState<number | null>(null)
   const [searchFocusTick, setSearchFocusTick] = useState<number>(0)
 
-  // 跳转到指定行输入条状态
+  // 跳转到指定行输入条与大纲弹窗状态
   const [isGotoLineVisible, setIsGotoLineVisible] = useState<boolean>(false)
   const [gotoLineFocusTick, setGotoLineFocusTick] = useState<number>(0)
+  const [isOutlineVisible, setIsOutlineVisible] = useState<boolean>(false)
 
   // 快捷键与跳转选中修饰键配置状态（直接在右侧边栏内就地录制与修改）
   const [keymapConfig, setKeymapConfig] = useState<KeymapConfig>(() => loadKeymapConfig())
   const { bindings, selectionModifier } = keymapConfig
   const [recordingCommand, setRecordingCommand] = useState<EditorCommandId | null>(null)
 
-  // AST 引擎实例：随 text 变更同步重析整棵语法树
-  const astEngine = useMemo(() => new TsAstEngine(), [])
+  // 语言分析引擎实例：随 languageMode 重建，并随 text 同步重析语法高亮与大纲
+  const astEngine = useMemo(() => createLanguageAnalyzer(languageMode), [languageMode])
   const syntaxSpans = useMemo(() => {
     astEngine.parse(text)
     return astEngine.highlightSpans()
   }, [astEngine, text])
+
+  const outlineItems = useMemo(() => {
+    void syntaxSpans
+    return astEngine.outlineItems()
+  }, [astEngine, syntaxSpans])
 
   const normSelections = useMemo(() => normalizeSelections(selections, text.length), [selections, text.length])
   const primarySelection = normSelections[0] ?? collapsed(0)
@@ -354,6 +363,44 @@ export const App: React.FC = () => {
     focusEditor()
   }, [focusEditor])
 
+  // 关闭大纲弹窗并将焦点交还编辑器
+  const handleCloseOutline = useCallback(() => {
+    setIsOutlineVisible(false)
+    focusEditor()
+  }, [focusEditor])
+
+  // 从大纲弹窗选中符号后跳转光标并关闭弹窗
+  const handleSelectOutlineItem = useCallback(
+    (item: OutlineItem) => {
+      resetTransientStacks()
+      setSelections([collapsed(item.offset)])
+      setIsOutlineVisible(false)
+      setLastActionTitle(`跳转到 ${item.name} (L${item.line})`)
+      focusEditor()
+    },
+    [focusEditor, resetTransientStacks],
+  )
+
+  // 切换展示语言/纯文本并载入对应示例（同时清空撤销栈与浮层）
+  const handleChangeLanguage = useCallback(
+    (nextMode: LanguageMode) => {
+      const sampleMeta = LANGUAGE_SAMPLES[nextMode]
+      setLanguageMode(nextMode)
+      setText(sampleMeta.sample)
+      setSelections([collapsed(0)])
+      undoStackRef.current = []
+      redoStackRef.current = []
+      resetTransientStacks()
+      setIsSearchBarVisible(false)
+      setActiveSearchIndex(null)
+      setIsGotoLineVisible(false)
+      setIsOutlineVisible(false)
+      setLastActionTitle(`切换语言: ${sampleMeta.label}`)
+      focusEditor()
+    },
+    [focusEditor, resetTransientStacks],
+  )
+
   // 统一执行全部 IDEA 风格编辑器命令（支持光标跳转命令同时延伸选区）
   const executeCommand = useCallback(
     (commandId: EditorCommandId, fromSidebar = false, extendSelection = false) => {
@@ -363,15 +410,56 @@ export const App: React.FC = () => {
       switch (commandId) {
         case 'openFind':
           setIsGotoLineVisible(false)
+          setIsOutlineVisible(false)
           openSearchBar(false)
           return
         case 'openReplace':
           setIsGotoLineVisible(false)
+          setIsOutlineVisible(false)
           openSearchBar(true)
           return
         case 'gotoLine':
+          setIsOutlineVisible(false)
           openGotoLineBar()
           return
+        case 'showOutline':
+          setIsSearchBarVisible(false)
+          setActiveSearchIndex(null)
+          setIsGotoLineVisible(false)
+          setIsOutlineVisible((prev) => {
+            const next = !prev
+            if (!next) focusEditor()
+            return next
+          })
+          return
+        case 'prevOutlineItem': {
+          resetTransientStacks()
+          const target = [...outlineItems]
+            .reverse()
+            .find((item) => item.offset < primarySelection.active)
+          if (target) {
+            setSelections([
+              extendSelection
+                ? { anchor: primarySelection.anchor, active: target.offset }
+                : collapsed(target.offset),
+            ])
+          }
+          if (fromSidebar) focusEditor()
+          return
+        }
+        case 'nextOutlineItem': {
+          resetTransientStacks()
+          const target = outlineItems.find((item) => item.offset > primarySelection.active)
+          if (target) {
+            setSelections([
+              extendSelection
+                ? { anchor: primarySelection.anchor, active: target.offset }
+                : collapsed(target.offset),
+            ])
+          }
+          if (fromSidebar) focusEditor()
+          return
+        }
         case 'cloneCaretBelow': {
           resetTransientStacks('column')
           const res = updateColumnCarets(
@@ -442,6 +530,9 @@ export const App: React.FC = () => {
           }
           if (isGotoLineVisible) {
             setIsGotoLineVisible(false)
+          }
+          if (isOutlineVisible) {
+            setIsOutlineVisible(false)
           }
           if (fromSidebar) focusEditor()
           return
@@ -579,13 +670,13 @@ export const App: React.FC = () => {
           return
         }
         case 'toggleLineComment': {
-          const res = toggleLineComments(text, normSelections)
+          const res = toggleLineComments(text, normSelections, astEngine.commentPrefix)
           commitEdit(res.text, res.selections)
           if (fromSidebar) focusEditor()
           return
         }
         case 'formatCode': {
-          const res = formatTypeScriptCode(text, normSelections)
+          const res = astEngine.formatCode(text, normSelections)
           commitEdit(res.text, res.selections)
           if (fromSidebar) focusEditor()
           return
@@ -597,22 +688,25 @@ export const App: React.FC = () => {
       commitEdit,
       focusEditor,
       isGotoLineVisible,
+      isOutlineVisible,
       isSearchBarVisible,
       normSelections,
       openGotoLineBar,
       openSearchBar,
+      outlineItems,
       primarySelection,
       resetTransientStacks,
       text,
     ],
   )
 
-  // 重置示例代码与全部编辑器状态
+  // 重置当前语言示例代码与全部编辑器状态
   const handleResetSample = useCallback(() => {
-    commitEdit(INITIAL_CODE_SAMPLE, [collapsed(0)])
+    commitEdit(LANGUAGE_SAMPLES[languageMode].sample, [collapsed(0)])
+    setIsOutlineVisible(false)
     setLastActionTitle('已重置示例')
     focusEditor()
-  }, [commitEdit, focusEditor])
+  }, [commitEdit, focusEditor, languageMode])
 
   // 全局物理按键拦截器：同时承担快捷键录制与 IDEA 快捷命令分发
   useEffect(() => {
@@ -647,9 +741,9 @@ export const App: React.FC = () => {
         return
       }
 
-      // 2. 搜索栏或跳转行输入条打开时按 Escape 直接关闭
+      // 2. 搜索栏、跳转行输入条或大纲弹窗打开时按 Escape 直接关闭
       if (
-        (isSearchBarVisible || isGotoLineVisible) &&
+        (isSearchBarVisible || isGotoLineVisible || isOutlineVisible) &&
         event.code === 'Escape' &&
         !event.ctrlKey &&
         !event.altKey &&
@@ -659,19 +753,32 @@ export const App: React.FC = () => {
         event.preventDefault()
         if (isSearchBarVisible) handleCloseSearchBar()
         if (isGotoLineVisible) handleCloseGotoLine()
+        if (isOutlineVisible) handleCloseOutline()
         return
       }
 
       const matched = matchCommandWithSelection(bindings, selectionModifier, event)
+
+      // 3. 大纲弹窗开启时允许 showOutline 切换关闭，其余按键留给弹窗内部列表导航
+      if (isOutlineVisible) {
+        if (matched?.commandId === 'showOutline') {
+          event.preventDefault()
+          event.stopPropagation()
+          executeCommand('showOutline')
+        }
+        return
+      }
+
       if (!matched) {
         return
       }
 
-      // 3. 面板级命令（查找、替换、跳转到行）在任意焦点下均可触发
+      // 4. 面板级命令（查找、替换、跳转到行、显示大纲）在任意焦点下均可触发
       if (
         matched.commandId === 'openFind' ||
         matched.commandId === 'openReplace' ||
-        matched.commandId === 'gotoLine'
+        matched.commandId === 'gotoLine' ||
+        matched.commandId === 'showOutline'
       ) {
         event.preventDefault()
         event.stopPropagation()
@@ -679,10 +786,16 @@ export const App: React.FC = () => {
         return
       }
 
-      // 4. 总取消键在搜索栏/跳转条打开、存在选区或存在多光标时均触发，并清理回单个折叠光标
+      // 5. 总取消键在搜索栏/跳转条打开、存在选区或存在多光标时均触发，并清理回单个折叠光标
       if (matched.commandId === 'collapseToSingleCursor') {
         const hasSelection = normSelections.some((sel) => sel.anchor !== sel.active)
-        if (!isSearchBarVisible && !isGotoLineVisible && !hasSelection && normSelections.length <= 1) {
+        if (
+          !isSearchBarVisible &&
+          !isGotoLineVisible &&
+          !isOutlineVisible &&
+          !hasSelection &&
+          normSelections.length <= 1
+        ) {
           return
         }
         event.preventDefault()
@@ -691,7 +804,7 @@ export const App: React.FC = () => {
         return
       }
 
-      // 5. 其余编辑与导航命令仅在编辑器聚焦时触发
+      // 6. 其余编辑与导航命令仅在编辑器聚焦时触发
       if (!isEditorFocused) {
         return
       }
@@ -707,9 +820,11 @@ export const App: React.FC = () => {
     bindings,
     executeCommand,
     handleCloseGotoLine,
+    handleCloseOutline,
     handleCloseSearchBar,
     isEditorFocused,
     isGotoLineVisible,
+    isOutlineVisible,
     isSearchBarVisible,
     normSelections,
     recordingCommand,
@@ -882,6 +997,23 @@ export const App: React.FC = () => {
 
         <div className="idea-spacer" />
 
+        <select
+          className="idea-select"
+          aria-label="示例语言"
+          value={languageMode}
+          onChange={(e) => handleChangeLanguage(e.target.value as LanguageMode)}
+        >
+          {(Object.keys(LANGUAGE_SAMPLES) as LanguageMode[]).map((mode) => (
+            <option key={mode} value={mode}>
+              {LANGUAGE_SAMPLES[mode].label}
+            </option>
+          ))}
+        </select>
+
+        <button type="button" className="idea-btn" onClick={() => executeCommand('showOutline', true)}>
+          大纲
+        </button>
+
         <button type="button" className="idea-btn" onClick={() => executeCommand('openFind', true)}>
           查找
         </button>
@@ -894,6 +1026,18 @@ export const App: React.FC = () => {
           重置
         </button>
       </header>
+
+      {/* 文件大纲浮层弹窗（无搜索框，直接列出全部符号/字段） */}
+      {isOutlineVisible && (
+        <OutlinePopover
+          fileName={LANGUAGE_SAMPLES[languageMode].fileName}
+          shortcutLabel={bindings.showOutline ? formatKeyBinding(bindings.showOutline) : ''}
+          items={outlineItems}
+          currentOffset={primarySelection.active}
+          onSelect={handleSelectOutlineItem}
+          onClose={handleCloseOutline}
+        />
+      )}
 
       {/* 内嵌跳转到指定行输入条 */}
       {isGotoLineVisible && (

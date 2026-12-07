@@ -4,7 +4,7 @@
 
 这个 Demo 用零第三方编辑器内核、零 UI 组件库的纯 **`React + TypeScript`** 技术栈，在浏览器中实现一套具备 IntelliJ IDEA 交互习惯的代码编辑器。
 
-包含行级编辑、注释切换、代码格式化、跳转到指定行、可逆多光标列扩展、多光标匹配选择（下一个/回退/全部）、纯 TypeScript 词法与 AST 语法着色、AST 逐层扩缩选区、感知注释与字符串的括号跳转、选中文本全篇高亮、内嵌查找替换以及右侧就地快捷键设置。
+包含行级编辑、注释切换、代码格式化、跳转到指定行、文件结构大纲（`⌘F12` 无搜索框直显全部字段）与大纲字段上下跳转（`⌃↑`/`⌃↓`）、`TypeScript / Python / Go / 纯文本` 多示例切换、可逆多光标列扩展、多光标匹配选择（下一个/回退/全部）、纯 TypeScript 词法与 AST 语法着色、AST 逐层扩缩选区、感知注释与字符串的括号跳转、选中文本全篇高亮、内嵌查找替换以及右侧就地快捷键设置。
 
 ## 快速开始
 
@@ -33,7 +33,7 @@ pnpm run dev
 
 1. **关键概念与架构分工**
    - **纯 React 自研编辑器表面（`IdeaEditor`）**：不使用 Monaco 或 CodeMirror，而是用等宽字体画布结合离屏 Canvas 2D `measureText` 精确测量中英文混排的像素坐标，叠加当前行、全篇同词匹配、查找命中、配对括号、选区与多光标闪烁层，并让隐藏 `<textarea>` 实时跟随主光标以准确承载中文输入法候选窗。
-   - **纯 TypeScript 词法与 AST 引擎（`TsAstEngine`）**：手写词法分析器（支持模板字符串 `${...}` 嵌套插值）与递归下降解析器，在每次键入后同步生成带 `parent` 指针的 AST，同时服务语法着色、状态栏节点展示、AST 扩缩选区以及跳过注释和字符串内容的括号匹配。
+   - **纯 TypeScript 词法、AST 与多语言分析引擎（`TsAstEngine` & `languageEngine`）**：手写 TypeScript 词法分析器（支持模板字符串 `${...}` 嵌套插值）与递归下降解析器，并为 Python、Go 与纯文本提供统一分析接口，支持不同语言注释前缀（`//` 与 `#`）、大纲字段提取与 `⌃↑`/`⌃↓` 字段间跳转，并在纯文本模式下按「词 -> 行 -> 自然段落 -> 全文」扩选。
    - **纯函数式文本变换引擎（`textEditingEngine`）**：无副作用计算多光标下的 Smart Home、词边界跳转、删行/复制行/拆行/合并行/上下移行、多光标输入退格换行以及 IDEA 可逆列扩展区间。
 
 2. **核心原理**
@@ -46,7 +46,8 @@ pnpm run dev
 3. **关键代码解读**
    - `src/engine/textEditingEngine.ts`：Smart Home、词边界导航、行编辑、注释切换、多光标匹配选择（下一个/全部）与可逆列光标核心算法。
    - `src/engine/codeFormatter.ts`：基于词法流的轻量 TypeScript 代码格式化（跳过注释与字符串内容，统一缩进、操作符空格与空行）。
-   - `src/engine/tsAstEngine.ts`：TypeScript 词法分析、递归下降 AST 构造、`expandedRange` 扩选与感知非代码区间的括号配对。
+   - `src/engine/tsAstEngine.ts` 与 `src/engine/languageEngine.ts`：TypeScript 词法/AST/大纲提取，以及面向 Python、Go 和纯文本的统一语言分析器接口。
+   - `src/components/OutlinePopover.tsx` 与 `src/components/GotoLineBar.tsx`：无搜索框直接列出全部符号/字段的大纲弹窗与 `⌘G` 跳转行输入条。
    - `src/editor/textMeasure.ts`：基于 Canvas 2D 的中英文混排像素测量与行内高亮矩形计算。
    - `src/components/IdeaEditor.tsx`：纯 React 多图层渲染、鼠标点选/拖选/Alt+点击增删光标与输入法组合态处理。
    - `src/keymap/keymapModels.ts` 与 `src/keymap/keymapStore.ts`：基于 `KeyboardEvent.code` 的跨平台键位映射、冲突检测与 `localStorage` 持久化。

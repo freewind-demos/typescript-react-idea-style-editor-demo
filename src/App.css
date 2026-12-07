@@ -603,3 +603,160 @@ body,
   background: var(--bg-muted);
   color: var(--text-primary);
 }
+
+/* 文件结构大纲弹窗（无搜索框，直接列出全部字段与符号） */
+.idea-outline-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding-top: 72px;
+  background: rgba(0, 0, 0, 0.14);
+}
+
+.idea-outline-popover {
+  width: 380px;
+  max-width: calc(100vw - 32px);
+  max-height: 440px;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.22);
+  overflow: hidden;
+  outline: none;
+}
+
+.idea-outline-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--border-color);
+  background: var(--bg-muted);
+}
+
+.idea-outline-filename {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.idea-outline-shortcut {
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 11px;
+  color: var(--text-secondary);
+  margin-right: auto;
+}
+
+.idea-outline-list {
+  overflow-y: auto;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.idea-outline-empty {
+  padding: 16px 12px;
+  text-align: center;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.idea-outline-item {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  text-align: left;
+  font-size: 13px;
+}
+
+.idea-outline-item:hover {
+  background: var(--bg-hover);
+}
+
+.idea-outline-item.is-active {
+  background: var(--accent-soft);
+}
+
+.idea-outline-badge {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  font-weight: 600;
+  flex-shrink: 0;
+  border: 1px solid currentColor;
+}
+
+.idea-outline-badge.kind-interface {
+  color: #16a34a;
+  background: rgba(22, 163, 74, 0.12);
+}
+
+.idea-outline-badge.kind-class {
+  color: #0284c7;
+  background: rgba(2, 132, 199, 0.12);
+}
+
+.idea-outline-badge.kind-struct {
+  color: #0d9488;
+  background: rgba(13, 148, 136, 0.12);
+}
+
+.idea-outline-badge.kind-property {
+  color: #7c3aed;
+  background: rgba(124, 58, 237, 0.12);
+}
+
+.idea-outline-badge.kind-method {
+  color: #db2777;
+  background: rgba(219, 39, 119, 0.12);
+}
+
+.idea-outline-badge.kind-function {
+  color: #2563eb;
+  background: rgba(37, 99, 235, 0.12);
+}
+
+.idea-outline-badge.kind-variable {
+  color: #ea580c;
+  background: rgba(234, 88, 12, 0.12);
+}
+
+.idea-outline-badge.kind-heading {
+  color: #d97706;
+  background: rgba(217, 119, 6, 0.12);
+}
+
+.idea-outline-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 12px;
+}
+
+.idea-outline-line {
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 11px;
+  color: var(--text-secondary);
+  flex-shrink: 0;
+}

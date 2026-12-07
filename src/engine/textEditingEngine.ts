@@ -795,23 +795,28 @@ export function searchRanges(query: string, text: string): TextRange[] {
   return results
 }
 
-// 切换行注释（// ）：若选中范围内的非空行全部已注释则取消注释，否则统一在最小共同缩进处添加注释
-export function toggleLineComments(text: string, selections: SelectionRange[]): TextEditResult {
+// 切换行注释（支持 // 或 # 前缀）：若非空行全部已注释则取消，否则统一在最小共同缩进处添加注释
+export function toggleLineComments(
+  text: string,
+  selections: SelectionRange[],
+  commentPrefix = '//',
+): TextEditResult {
   const lines = text.split('\n')
   const norm = normalizeSelections(selections, text.length)
   const targetLines = uniqueSelectedLines(text, norm)
   const nonEmptyLines = targetLines.filter((idx) => lines[idx].trim().length > 0)
   const checkLines = nonEmptyLines.length > 0 ? nonEmptyLines : targetLines
+  const markerWithSpace = `${commentPrefix} `
 
-  const allCommented = checkLines.every((idx) => lines[idx].trimStart().startsWith('//'))
+  const allCommented = checkLines.every((idx) => lines[idx].trimStart().startsWith(commentPrefix))
   const lineAdjustments = new Map<number, { colThreshold: number; delta: number }>()
 
   if (allCommented) {
     for (const idx of checkLines) {
       const line = lines[idx]
       const indentLen = line.length - line.trimStart().length
-      const hasSpaceAfter = line.slice(indentLen).startsWith('// ')
-      const removeLen = hasSpaceAfter ? 3 : 2
+      const hasSpaceAfter = line.slice(indentLen).startsWith(markerWithSpace)
+      const removeLen = hasSpaceAfter ? markerWithSpace.length : commentPrefix.length
       lines[idx] = line.slice(0, indentLen) + line.slice(indentLen + removeLen)
       lineAdjustments.set(idx, { colThreshold: indentLen, delta: -removeLen })
     }
@@ -827,8 +832,8 @@ export function toggleLineComments(text: string, selections: SelectionRange[]): 
       const line = lines[idx]
       const pad = line.length < minIndent ? ' '.repeat(minIndent - line.length) : ''
       const insertAt = Math.min(minIndent, line.length)
-      lines[idx] = line.slice(0, insertAt) + pad + '// ' + line.slice(insertAt)
-      lineAdjustments.set(idx, { colThreshold: minIndent, delta: pad.length + 3 })
+      lines[idx] = line.slice(0, insertAt) + pad + markerWithSpace + line.slice(insertAt)
+      lineAdjustments.set(idx, { colThreshold: minIndent, delta: pad.length + markerWithSpace.length })
     }
   }
 

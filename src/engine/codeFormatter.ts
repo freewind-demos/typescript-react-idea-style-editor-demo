@@ -14,6 +14,7 @@ import { Token, tokenize } from './tsAstEngine'
 // 需要前后留空格的二元操作符集合
 const SPACED_OPERATORS = new Set([
   '=',
+  ':=',
   '===',
   '!==',
   '==',

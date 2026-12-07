@@ -90,6 +90,33 @@ export const COMMAND_GROUPS: EditorCommandGroup[] = [
   '查找与替换',
 ]
 
+// 支持的编辑器语言模式
+export type LanguageMode = 'typescript' | 'python' | 'go' | 'text'
+
+// 代码大纲符号类别
+export type OutlineItemKind =
+  | 'interface'
+  | 'class'
+  | 'struct'
+  | 'function'
+  | 'method'
+  | 'property'
+  | 'variable'
+  | 'heading'
+
+// 单条文件大纲符号条目
+export interface OutlineItem {
+  id: string
+  name: string
+  kind: OutlineItemKind
+  // 层级深度（0 为顶层符号，1 为类/接口/结构体内部字段或方法）
+  depth: number
+  // 符号名称在全文中的起始偏移
+  offset: number
+  // 1-based 行号
+  line: number
+}
+
 // 全部支持绑定与触发的编辑器命令枚举
 export type EditorCommandId =
   | 'moveToLineStart'
@@ -120,6 +147,9 @@ export type EditorCommandId =
   | 'jumpToEnclosingOpenBracket'
   | 'jumpToInnerBracket'
   | 'jumpToMatchingBracket'
+  | 'showOutline'
+  | 'prevOutlineItem'
+  | 'nextOutlineItem'
   | 'openFind'
   | 'openReplace'
 

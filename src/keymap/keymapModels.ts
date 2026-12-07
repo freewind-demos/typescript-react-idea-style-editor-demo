@@ -46,6 +46,9 @@ export const EDITOR_COMMANDS: EditorCommandMeta[] = [
   { id: 'jumpToEnclosingOpenBracket', group: 'AST 与括号', title: '跳到外层左括号' },
   { id: 'jumpToInnerBracket', group: 'AST 与括号', title: '内收左括号' },
   { id: 'jumpToMatchingBracket', group: 'AST 与括号', title: '跳到匹配括号' },
+  { id: 'showOutline', group: 'AST 与括号', title: '显示大纲' },
+  { id: 'prevOutlineItem', group: 'AST 与括号', title: '上一个大纲字段' },
+  { id: 'nextOutlineItem', group: 'AST 与括号', title: '下一个大纲字段' },
 
   // 查找与替换
   { id: 'openFind', group: '查找与替换', title: '查找' },
@@ -283,6 +286,9 @@ export function createDefaultBindings(): Partial<Record<EditorCommandId, KeyBind
       jumpToEnclosingOpenBracket: kb('BracketLeft', ['meta']),
       jumpToInnerBracket: kb('BracketLeft', ['shift', 'meta']),
       jumpToMatchingBracket: kb('BracketRight', ['meta']),
+      showOutline: kb('F12', ['meta']),
+      prevOutlineItem: kb('ArrowUp', ['ctrl']),
+      nextOutlineItem: kb('ArrowDown', ['ctrl']),
       openFind: kb('KeyF', ['meta']),
       openReplace: kb('KeyR', ['meta']),
     }
@@ -317,6 +323,9 @@ export function createDefaultBindings(): Partial<Record<EditorCommandId, KeyBind
     jumpToEnclosingOpenBracket: kb('BracketLeft', ['ctrl']),
     jumpToInnerBracket: kb('BracketLeft', ['ctrl', 'shift']),
     jumpToMatchingBracket: kb('KeyM', ['ctrl']),
+    showOutline: kb('F12', ['ctrl']),
+    prevOutlineItem: kb('ArrowUp', ['ctrl']),
+    nextOutlineItem: kb('ArrowDown', ['ctrl']),
     openFind: kb('KeyF', ['ctrl']),
     openReplace: kb('KeyR', ['ctrl']),
   }
