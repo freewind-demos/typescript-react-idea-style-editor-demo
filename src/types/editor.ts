@@ -78,7 +78,7 @@ export type EditorCommandGroup =
   | '行编辑'
   | '多光标'
   | 'AST 与括号'
-  | '查找与设置'
+  | '查找与替换'
 
 // 固定顺序的命令分组列表
 export const COMMAND_GROUPS: EditorCommandGroup[] = [
@@ -86,7 +86,7 @@ export const COMMAND_GROUPS: EditorCommandGroup[] = [
   '行编辑',
   '多光标',
   'AST 与括号',
-  '查找与设置',
+  '查找与替换',
 ]
 
 // 全部支持绑定与触发的编辑器命令枚举
@@ -114,7 +114,6 @@ export type EditorCommandId =
   | 'jumpToMatchingBracket'
   | 'openFind'
   | 'openReplace'
-  | 'openKeymap'
 
 // 命令元信息：包含分组与界面展示名称
 export interface EditorCommandMeta {

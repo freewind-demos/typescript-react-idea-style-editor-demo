@@ -38,10 +38,9 @@ export const EDITOR_COMMANDS: EditorCommandMeta[] = [
   { id: 'jumpToEnclosingOpenBracket', group: 'AST 与括号', title: '跳到外层左括号' },
   { id: 'jumpToMatchingBracket', group: 'AST 与括号', title: '跳到匹配括号' },
 
-  // 查找与设置
-  { id: 'openFind', group: '查找与设置', title: '查找' },
-  { id: 'openReplace', group: '查找与设置', title: '替换' },
-  { id: 'openKeymap', group: '查找与设置', title: '快捷键设置' },
+  // 查找与替换
+  { id: 'openFind', group: '查找与替换', title: '查找' },
+  { id: 'openReplace', group: '查找与替换', title: '替换' },
 ]
 
 // 快速按 ID 查找命令元信息的字典
@@ -98,33 +97,24 @@ const PURE_MODIFIER_CODES = new Set([
   'CapsLock',
 ])
 
-// 将单个修饰键格式化为易读名称（供“跳转选中修饰键”设置展示）
+// 将单个修饰键格式化为下拉选项展示文本
 export function formatSelectionModifier(mod: KeyModifier): string {
   if (IS_MAC) {
     const names: Record<KeyModifier, string> = {
+      shift: '⇧ Shift',
       ctrl: '⌃ Control',
       alt: '⌥ Option',
-      shift: '⇧ Shift',
       meta: '⌘ Command',
     }
     return names[mod]
   }
   const names: Record<KeyModifier, string> = {
+    shift: 'Shift',
     ctrl: 'Ctrl',
     alt: 'Alt',
-    shift: 'Shift',
     meta: 'Meta',
   }
   return names[mod]
-}
-
-// 从纯修饰键物理 code 解析对应的修饰键类型（用于录制“跳转选中修饰键”）
-export function modifierFromCode(code: string): KeyModifier | null {
-  if (code === 'ShiftLeft' || code === 'ShiftRight') return 'shift'
-  if (code === 'AltLeft' || code === 'AltRight') return 'alt'
-  if (code === 'ControlLeft' || code === 'ControlRight') return 'ctrl'
-  if (code === 'MetaLeft' || code === 'MetaRight') return 'meta'
-  return null
 }
 
 // 从浏览器 KeyboardEvent 中提取标准化的修饰键数组
@@ -225,7 +215,7 @@ export function matchesKeyBinding(binding: KeyBinding, event: KeyboardEvent): bo
   return sortedA.every((item, idx) => item === sortedB[idx])
 }
 
-// 剥离“跳转选中修饰键”后判断是否命中该命令绑定
+// 剥离“跳转选中修饰键”后判断是否命中光标跳转命令绑定
 export function matchesBindingWithExtraModifier(
   binding: KeyBinding,
   event: KeyboardEvent,
@@ -279,7 +269,6 @@ export function createDefaultBindings(): Partial<Record<EditorCommandId, KeyBind
       jumpToMatchingBracket: kb('KeyM', ['ctrl']),
       openFind: kb('KeyF', ['meta']),
       openReplace: kb('KeyR', ['meta']),
-      openKeymap: kb('Comma', ['meta']),
     }
   }
 
@@ -307,6 +296,5 @@ export function createDefaultBindings(): Partial<Record<EditorCommandId, KeyBind
     jumpToMatchingBracket: kb('KeyM', ['ctrl']),
     openFind: kb('KeyF', ['ctrl']),
     openReplace: kb('KeyR', ['ctrl']),
-    openKeymap: kb('Comma', ['ctrl']),
   }
 }

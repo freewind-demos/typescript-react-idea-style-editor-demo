@@ -3,7 +3,6 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { IdeaEditor } from './components/IdeaEditor'
-import { KeymapModal } from './components/KeymapModal'
 import { SearchBar } from './components/SearchBar'
 import { DEFAULT_EDITOR_FONT_SPEC } from './editor/textMeasure'
 import {
@@ -40,11 +39,12 @@ import {
   COMMAND_META_MAP,
   EDITOR_COMMANDS,
   formatKeyBinding,
+  formatSelectionModifier,
   keyBindingFromEvent,
-  modifierFromCode,
 } from './keymap/keymapModels'
 import {
   createDefaultKeymapConfig,
+  findConflictingCommands,
   KeymapConfig,
   loadKeymapConfig,
   matchCommandWithSelection,
@@ -63,6 +63,8 @@ import {
 
 // 最大撤销历史步数
 const MAX_HISTORY_SIZE = 200
+// 下拉可选的“跳转时同时选中”控制符列表（默认第一项为 Shift）
+const SELECTION_MODIFIER_OPTIONS: KeyModifier[] = ['shift', 'ctrl', 'alt', 'meta']
 
 export const App: React.FC = () => {
   // 核心文档文本与多光标选区状态
@@ -92,12 +94,10 @@ export const App: React.FC = () => {
   const [activeSearchIndex, setActiveSearchIndex] = useState<number | null>(null)
   const [searchFocusTick, setSearchFocusTick] = useState<number>(0)
 
-  // 快捷键与跳转选中修饰键配置状态
+  // 快捷键与跳转选中修饰键配置状态（直接在右侧边栏内就地录制与修改）
   const [keymapConfig, setKeymapConfig] = useState<KeymapConfig>(() => loadKeymapConfig())
   const { bindings, selectionModifier } = keymapConfig
-  const [isKeymapOpen, setIsKeymapOpen] = useState<boolean>(false)
   const [recordingCommand, setRecordingCommand] = useState<EditorCommandId | null>(null)
-  const [recordingSelectionModifier, setRecordingSelectionModifier] = useState<boolean>(false)
 
   // AST 引擎实例：随 text 变更同步重析整棵语法树
   const astEngine = useMemo(() => new TsAstEngine(), [])
@@ -309,11 +309,6 @@ export const App: React.FC = () => {
         case 'openReplace':
           openSearchBar(true)
           return
-        case 'openKeymap':
-          setRecordingCommand(null)
-          setRecordingSelectionModifier(false)
-          setIsKeymapOpen(true)
-          return
         case 'cloneCaretBelow': {
           selectionHistoryRef.current = []
           const res = updateColumnCarets(
@@ -499,39 +494,7 @@ export const App: React.FC = () => {
         return
       }
 
-      // 1. 正在录制“跳转时同时选中”修饰键
-      if (recordingSelectionModifier) {
-        event.preventDefault()
-        event.stopPropagation()
-
-        if (event.code === 'Escape' && !event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey) {
-          setRecordingSelectionModifier(false)
-          return
-        }
-
-        const capturedMod: KeyModifier | null =
-          modifierFromCode(event.code) ??
-          (event.shiftKey
-            ? 'shift'
-            : event.altKey
-              ? 'alt'
-              : event.ctrlKey
-                ? 'ctrl'
-                : event.metaKey
-                  ? 'meta'
-                  : null)
-        if (capturedMod) {
-          setKeymapConfig((prev) => {
-            const next: KeymapConfig = { ...prev, selectionModifier: capturedMod }
-            saveKeymapConfig(next)
-            return next
-          })
-          setRecordingSelectionModifier(false)
-        }
-        return
-      }
-
-      // 2. 正在录制普通命令快捷键
+      // 1. 正在录制普通命令快捷键
       if (recordingCommand) {
         event.preventDefault()
         event.stopPropagation()
@@ -556,17 +519,7 @@ export const App: React.FC = () => {
         return
       }
 
-      // 3. 快捷键设置弹窗开启时不拦截编辑命令，仅允许 Escape 关闭弹窗
-      if (isKeymapOpen) {
-        if (event.code === 'Escape') {
-          event.preventDefault()
-          setIsKeymapOpen(false)
-          focusEditor()
-        }
-        return
-      }
-
-      // 4. 搜索栏打开时按 Escape 直接关闭搜索栏
+      // 2. 搜索栏打开时按 Escape 直接关闭搜索栏
       if (
         isSearchBarVisible &&
         event.code === 'Escape' &&
@@ -585,19 +538,15 @@ export const App: React.FC = () => {
         return
       }
 
-      // 5. 面板级命令（查找、替换、快捷键设置）在任意焦点下均可触发
-      if (
-        matched.commandId === 'openFind' ||
-        matched.commandId === 'openReplace' ||
-        matched.commandId === 'openKeymap'
-      ) {
+      // 3. 查找与替换命令在任意焦点下均可触发
+      if (matched.commandId === 'openFind' || matched.commandId === 'openReplace') {
         event.preventDefault()
         event.stopPropagation()
         executeCommand(matched.commandId)
         return
       }
 
-      // 6. 编辑与导航命令仅在编辑器聚焦时触发
+      // 4. 编辑与导航命令仅在编辑器聚焦时触发
       if (!isEditorFocused) {
         return
       }
@@ -617,14 +566,11 @@ export const App: React.FC = () => {
   }, [
     bindings,
     executeCommand,
-    focusEditor,
     handleCloseSearchBar,
     isEditorFocused,
-    isKeymapOpen,
     isSearchBarVisible,
     normSelections.length,
     recordingCommand,
-    recordingSelectionModifier,
     selectionModifier,
   ])
 
@@ -738,10 +684,6 @@ export const App: React.FC = () => {
           替换
         </button>
 
-        <button type="button" className="idea-btn" onClick={() => executeCommand('openKeymap', true)}>
-          快捷键设置
-        </button>
-
         <button type="button" className="idea-btn" onClick={handleResetSample}>
           重置
         </button>
@@ -801,8 +743,68 @@ export const App: React.FC = () => {
           />
         </section>
 
-        {/* 右侧紧凑快捷键速览：点击任意条目即可直接触发命令 */}
+        {/* 右侧紧凑命令与快捷键设置面板：左点执行命令，右点按键徽章就地录制 */}
         <aside className="idea-quick-sidebar">
+          <div className="idea-sidebar-header">
+            <span className="idea-sidebar-group-title">通用修饰键</span>
+            <div className="idea-sidebar-header-actions">
+              <button
+                type="button"
+                className="idea-btn idea-btn-xs"
+                onClick={() => {
+                  setRecordingCommand(null)
+                  const empty: KeymapConfig = { bindings: {}, selectionModifier: null }
+                  saveKeymapConfig(empty)
+                  setKeymapConfig(empty)
+                  focusEditor()
+                }}
+              >
+                清空全部
+              </button>
+              <button
+                type="button"
+                className="idea-btn idea-btn-xs"
+                onClick={() => {
+                  setRecordingCommand(null)
+                  const defaults = createDefaultKeymapConfig()
+                  saveKeymapConfig(defaults)
+                  setKeymapConfig(defaults)
+                  focusEditor()
+                }}
+              >
+                恢复默认
+              </button>
+            </div>
+          </div>
+
+          <div className="idea-sidebar-select-row">
+            <span className="idea-sidebar-item-title">跳转时同时选中</span>
+            <select
+              className="idea-select idea-select-sm"
+              aria-label="跳转时同时选中"
+              value={selectionModifier ?? ''}
+              onChange={(e) => {
+                const val = e.target.value
+                setKeymapConfig((prev) => {
+                  const next: KeymapConfig = {
+                    ...prev,
+                    selectionModifier: val ? (val as KeyModifier) : null,
+                  }
+                  saveKeymapConfig(next)
+                  return next
+                })
+                focusEditor()
+              }}
+            >
+              {SELECTION_MODIFIER_OPTIONS.map((mod) => (
+                <option key={mod} value={mod}>
+                  {formatSelectionModifier(mod)}
+                </option>
+              ))}
+              <option value="">无（关闭）</option>
+            </select>
+          </div>
+
           {COMMAND_GROUPS.map((group) => {
             const cmds = EDITOR_COMMANDS.filter((c) => c.group === group)
             return (
@@ -810,18 +812,65 @@ export const App: React.FC = () => {
                 <div className="idea-sidebar-group-title">{group}</div>
                 {cmds.map((cmd) => {
                   const binding = bindings[cmd.id]
+                  const isRecording = recordingCommand === cmd.id
+                  const conflicts = findConflictingCommands(bindings, cmd.id)
+                  const conflictNames = conflicts.map((id) => COMMAND_META_MAP[id].title).join('、')
+
                   return (
-                    <button
-                      key={cmd.id}
-                      type="button"
-                      className="idea-sidebar-item"
-                      onClick={() => executeCommand(cmd.id, true)}
-                    >
-                      <span className="idea-sidebar-item-title">{cmd.title}</span>
-                      <span className="idea-sidebar-shortcut">
-                        {binding ? formatKeyBinding(binding) : '-'}
-                      </span>
-                    </button>
+                    <div key={cmd.id} className={`idea-sidebar-row ${isRecording ? 'is-recording' : ''}`}>
+                      <button
+                        type="button"
+                        className="idea-sidebar-action"
+                        onClick={() => executeCommand(cmd.id, true)}
+                      >
+                        <span className="idea-sidebar-item-title">{cmd.title}</span>
+                      </button>
+
+                      {conflicts.length > 0 && (
+                        <span className="idea-conflict-icon" title={`与 ${conflictNames} 冲突`}>
+                          ⚠
+                        </span>
+                      )}
+
+                      {isRecording ? (
+                        <div className="idea-sidebar-record-group">
+                          <button
+                            type="button"
+                            className="idea-sidebar-shortcut is-recording"
+                            title="按新组合键，或点击取消"
+                            onClick={() => setRecordingCommand(null)}
+                          >
+                            请按键...
+                          </button>
+                          <button
+                            type="button"
+                            className="idea-sidebar-clear"
+                            title="清除快捷键"
+                            onClick={() => {
+                              setRecordingCommand(null)
+                              setKeymapConfig((prev) => {
+                                const nextBindings = { ...prev.bindings }
+                                delete nextBindings[cmd.id]
+                                const next: KeymapConfig = { ...prev, bindings: nextBindings }
+                                saveKeymapConfig(next)
+                                return next
+                              })
+                            }}
+                          >
+                            ✕
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          className={`idea-sidebar-shortcut ${!binding ? 'is-empty' : ''}`}
+                          title={binding ? '点击修改快捷键' : '点击录制快捷键'}
+                          onClick={() => setRecordingCommand(cmd.id)}
+                        >
+                          {binding ? formatKeyBinding(binding) : '-'}
+                        </button>
+                      )}
+                    </div>
                   )
                 })}
               </div>
@@ -829,57 +878,6 @@ export const App: React.FC = () => {
           })}
         </aside>
       </main>
-
-      {/* 可录制快捷键设置弹窗 */}
-      {isKeymapOpen && (
-        <KeymapModal
-          bindings={bindings}
-          selectionModifier={selectionModifier}
-          recordingCommand={recordingCommand}
-          recordingSelectionModifier={recordingSelectionModifier}
-          onStartRecording={(cmdId) => {
-            setRecordingSelectionModifier(false)
-            setRecordingCommand(cmdId)
-          }}
-          onCancelRecording={() => setRecordingCommand(null)}
-          onStartRecordingSelectionModifier={() => {
-            setRecordingCommand(null)
-            setRecordingSelectionModifier(true)
-          }}
-          onCancelRecordingSelectionModifier={() => setRecordingSelectionModifier(false)}
-          onClearSelectionModifier={() => {
-            setRecordingSelectionModifier(false)
-            setKeymapConfig((prev) => {
-              const next: KeymapConfig = { ...prev, selectionModifier: null }
-              saveKeymapConfig(next)
-              return next
-            })
-          }}
-          onClearBinding={(cmdId) => {
-            setRecordingCommand((curr) => (curr === cmdId ? null : curr))
-            setKeymapConfig((prev) => {
-              const nextBindings = { ...prev.bindings }
-              delete nextBindings[cmdId]
-              const next: KeymapConfig = { ...prev, bindings: nextBindings }
-              saveKeymapConfig(next)
-              return next
-            })
-          }}
-          onResetDefaults={() => {
-            setRecordingCommand(null)
-            setRecordingSelectionModifier(false)
-            const defaults = createDefaultKeymapConfig()
-            saveKeymapConfig(defaults)
-            setKeymapConfig(defaults)
-          }}
-          onClose={() => {
-            setRecordingCommand(null)
-            setRecordingSelectionModifier(false)
-            setIsKeymapOpen(false)
-            focusEditor()
-          }}
-        />
-      )}
     </div>
   )
 }

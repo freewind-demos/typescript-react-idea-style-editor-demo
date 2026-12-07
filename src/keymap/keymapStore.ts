@@ -17,7 +17,7 @@ const STORAGE_KEY = 'com.freewind.typescriptReactIdeaStyleEditorDemo.keymap.v1'
 // 快捷键字典类型（未绑定的命令在字典中为 undefined）
 export type KeymapMap = Partial<Record<EditorCommandId, KeyBinding>>
 
-// 完整键位配置：包含命令快捷键字典与“跳转时同时选中”的修饰键
+// 完整键位配置：包含命令快捷键字典与“跳转时同时选中”的控制符
 export interface KeymapConfig {
   bindings: KeymapMap
   selectionModifier: KeyModifier | null
@@ -32,7 +32,7 @@ export interface MatchedCommand {
 // 合法修饰键集合
 const VALID_MODIFIERS = new Set<KeyModifier>(['ctrl', 'alt', 'shift', 'meta'])
 
-// 生成出厂默认键位配置（默认使用 Shift 作为跳转选中修饰键）
+// 生成出厂默认键位配置（默认选中 Shift）
 export function createDefaultKeymapConfig(): KeymapConfig {
   return {
     bindings: createDefaultBindings(),
@@ -61,7 +61,6 @@ export function loadKeymapConfig(): KeymapConfig {
     }
     const parsed = JSON.parse(raw) as Record<string, unknown>
 
-    // 新版格式：{ bindings, selectionModifier }
     if (parsed && typeof parsed.bindings === 'object' && parsed.bindings !== null) {
       const modRaw = parsed.selectionModifier
       const selectionModifier =
@@ -77,7 +76,6 @@ export function loadKeymapConfig(): KeymapConfig {
       }
     }
 
-    // 兼容旧版直接平铺命令字典的存储结构
     return {
       bindings: sanitizeBindings(parsed),
       selectionModifier: 'shift',
@@ -96,7 +94,7 @@ export function saveKeymapConfig(config: KeymapConfig): void {
   }
 }
 
-// 查找与当前键盘事件匹配的命令：优先精确匹配，其次剥离“跳转选中修饰键”匹配跳转命令
+// 查找与当前键盘事件匹配的命令：优先精确匹配，其次剥离所选控制符匹配光标跳转命令
 export function matchCommandWithSelection(
   bindings: KeymapMap,
   selectionModifier: KeyModifier | null,
@@ -110,7 +108,7 @@ export function matchCommandWithSelection(
     }
   }
 
-  // 2. 若配置了跳转选中修饰键，尝试剥离该修饰键后匹配光标跳转类命令
+  // 2. 若启用了跳转选中控制符，剥离该控制符后匹配光标跳转类命令
   if (selectionModifier) {
     for (const cmd of EDITOR_COMMANDS) {
       if (!CURSOR_JUMP_COMMANDS.has(cmd.id)) continue
