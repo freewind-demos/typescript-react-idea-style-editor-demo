@@ -72,13 +72,14 @@ export class PlainTextAnalyzer implements LanguageAnalyzer {
   }
 }
 
-// 创建纯文本插件描述符
+// 创建纯文本插件描述符（仅保留词/行/段扩选与基础括号跳转，不占用注释、大纲、格式化快捷键）
 export function createPlainTextPlugin(): LanguagePlugin {
   return {
     id: 'text',
     label: '纯文本',
     fileName: 'notes.txt',
     sample: PLAIN_TEXT_SAMPLE,
+    capabilities: [],
     createAnalyzer: () => new PlainTextAnalyzer(),
   }
 }

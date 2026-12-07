@@ -3,6 +3,7 @@
 
 import {
   BracketMatchInfo,
+  EditorCapability,
   HighlightSpan,
   OutlineItem,
   SelectionRange,
@@ -47,12 +48,13 @@ export interface DocumentFormatterPlugin {
   format(text: string, selections: SelectionRange[], mode: string): Promise<FormatExecutionResult>
 }
 
-// 可拔插语言插件接口（封装示例文案、文件名与分析器构造逻辑）
+// 可拔插语言插件接口（封装示例文案、文件名、可选能力与分析器构造逻辑）
 export interface LanguagePlugin {
   readonly id: string
   readonly label: string
   readonly fileName: string
   readonly sample: string
+  readonly capabilities: readonly EditorCapability[]
   // onAsyncReady 在按需加载 WASM 完成重析后触发 UI 刷新
   createAnalyzer(onAsyncReady?: () => void): LanguageAnalyzer
 }
@@ -68,6 +70,7 @@ export interface EditorPluginRegistry {
   readonly languages: LanguagePlugin[]
   readonly defaultMode: string
   getLanguage(mode: string): LanguagePlugin
+  getCapabilities(mode: string): ReadonlySet<EditorCapability>
   createAnalyzer(mode: string, onAsyncReady?: () => void): LanguageAnalyzer
   formatDocument(mode: string, text: string, selections: SelectionRange[]): Promise<FormatExecutionResult>
 }
@@ -82,6 +85,14 @@ export function createEditorPluginRegistry(options: EditorPluginOptions = {}): E
 
   const getLanguage = (mode: string): LanguagePlugin => {
     return languageMap.get(mode) ?? plainTextPlugin
+  }
+
+  const getCapabilities = (mode: string): ReadonlySet<EditorCapability> => {
+    const caps = new Set<EditorCapability>(getLanguage(mode).capabilities)
+    if (formatters.some((fmt) => fmt.supports(mode))) {
+      caps.add('format')
+    }
+    return caps
   }
 
   const createAnalyzer = (mode: string, onAsyncReady?: () => void): LanguageAnalyzer => {
@@ -109,6 +120,7 @@ export function createEditorPluginRegistry(options: EditorPluginOptions = {}): E
     languages,
     defaultMode: languages[0]?.id ?? plainTextPlugin.id,
     getLanguage,
+    getCapabilities,
     createAnalyzer,
     formatDocument,
   }

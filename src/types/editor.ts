@@ -153,6 +153,9 @@ export type EditorCommandId =
   | 'openFind'
   | 'openReplace'
 
+// 编辑器可选能力标记（纯文本模式下自动屏蔽未启用能力对应的命令与按键拦截）
+export type EditorCapability = 'ast' | 'comment' | 'outline' | 'format'
+
 // 命令元信息：包含分组与界面展示名称
 export interface EditorCommandMeta {
   // 唯一命令标识
@@ -161,6 +164,10 @@ export interface EditorCommandMeta {
   group: EditorCommandGroup
   // 中文展示标题
   title: string
+  // 当未启用 ast 能力时在纯文本下展示的简化标题（可选）
+  plainTitle?: string
+  // 该命令生效所需的可选能力；未填写表示所有模式（含纯文本）通用
+  requiredCapability?: EditorCapability
 }
 
 // 标准修饰键标识（对应浏览器 KeyboardEvent 的四个修饰键位）

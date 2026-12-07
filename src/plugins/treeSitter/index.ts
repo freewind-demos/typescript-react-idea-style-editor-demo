@@ -18,6 +18,7 @@ export function createTreeSitterLanguagePlugins(): LanguagePlugin[] {
       label: 'TypeScript',
       fileName: 'taskFormatter.ts',
       sample: INITIAL_CODE_SAMPLE,
+      capabilities: ['ast', 'comment', 'outline'],
       createAnalyzer: (onAsyncReady) => new TreeSitterAnalyzer('typescript', '//', onAsyncReady),
     },
     {
@@ -25,6 +26,7 @@ export function createTreeSitterLanguagePlugins(): LanguagePlugin[] {
       label: 'Python',
       fileName: 'task_formatter.py',
       sample: PYTHON_CODE_SAMPLE,
+      capabilities: ['ast', 'comment', 'outline'],
       createAnalyzer: (onAsyncReady) => new TreeSitterAnalyzer('python', '#', onAsyncReady),
     },
     {
@@ -32,6 +34,7 @@ export function createTreeSitterLanguagePlugins(): LanguagePlugin[] {
       label: 'Go',
       fileName: 'task_formatter.go',
       sample: GO_CODE_SAMPLE,
+      capabilities: ['ast', 'comment', 'outline'],
       createAnalyzer: (onAsyncReady) => new TreeSitterAnalyzer('go', '//', onAsyncReady),
     },
     {
@@ -39,6 +42,7 @@ export function createTreeSitterLanguagePlugins(): LanguagePlugin[] {
       label: 'Markdown',
       fileName: 'guide.md',
       sample: MARKDOWN_SAMPLE,
+      capabilities: ['ast', 'comment', 'outline'],
       createAnalyzer: (onAsyncReady) => new TreeSitterAnalyzer('markdown', '//', onAsyncReady),
     },
   ]

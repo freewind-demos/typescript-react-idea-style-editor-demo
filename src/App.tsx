@@ -52,6 +52,7 @@ import {
   EDITOR_COMMANDS,
   formatKeyBinding,
   formatSelectionModifier,
+  isCommandSupported,
   isSameKeyBinding,
   keyBindingFromEvent,
 } from './keymap/keymapModels'
@@ -164,10 +165,21 @@ export const App: React.FC<AppProps> = ({ plugins }) => {
   const { bindings, selectionModifier } = keymapConfig
   const [recordingCommand, setRecordingCommand] = useState<EditorCommandId | null>(null)
 
-  // 当前活跃语言元数据
+  // 当前活跃语言元数据及生效能力集合（用于纯文本下自动隐藏并放行不支持的命令快捷键）
   const activeLanguageMeta = useMemo(
     () => pluginRegistry.getLanguage(languageMode),
     [pluginRegistry, languageMode],
+  )
+  const activeCapabilities = useMemo(
+    () => pluginRegistry.getCapabilities(languageMode),
+    [pluginRegistry, languageMode],
+  )
+  const activeCommandIds = useMemo(
+    () =>
+      new Set<EditorCommandId>(
+        EDITOR_COMMANDS.filter((cmd) => isCommandSupported(cmd.id, activeCapabilities)).map((cmd) => cmd.id),
+      ),
+    [activeCapabilities],
   )
 
   // 语言分析引擎实例：随 languageMode 重建，WASM 加载完成后通过 parserRevision 触发重算
@@ -451,7 +463,11 @@ export const App: React.FC<AppProps> = ({ plugins }) => {
   // 统一执行全部 IDEA 风格编辑器命令（支持光标跳转命令同时延伸选区）
   const executeCommand = useCallback(
     (commandId: EditorCommandId, fromSidebar = false, extendSelection = false) => {
-      const baseTitle = COMMAND_META_MAP[commandId].title
+      if (!activeCommandIds.has(commandId)) {
+        return
+      }
+      const meta = COMMAND_META_MAP[commandId]
+      const baseTitle = !activeCapabilities.has('ast') && meta.plainTitle ? meta.plainTitle : meta.title
       setLastActionTitle(extendSelection ? `${baseTitle}（选中）` : baseTitle)
 
       switch (commandId) {
@@ -746,6 +762,8 @@ export const App: React.FC<AppProps> = ({ plugins }) => {
       }
     },
     [
+      activeCapabilities,
+      activeCommandIds,
       astEngine,
       commitEdit,
       focusEditor,
@@ -821,7 +839,12 @@ export const App: React.FC<AppProps> = ({ plugins }) => {
         return
       }
 
-      const matched = matchCommandWithSelection(bindings, selectionModifier, event)
+      const matched = matchCommandWithSelection(
+        bindings,
+        selectionModifier,
+        event,
+        activeCommandIds,
+      )
 
       // 3. 大纲弹窗开启时允许 showOutline 切换关闭，其余按键留给弹窗内部列表导航
       if (isOutlineVisible) {
@@ -881,6 +904,7 @@ export const App: React.FC<AppProps> = ({ plugins }) => {
     window.addEventListener('keydown', handleGlobalKeyDown, { capture: true })
     return () => window.removeEventListener('keydown', handleGlobalKeyDown, { capture: true })
   }, [
+    activeCommandIds,
     bindings,
     executeCommand,
     handleCloseGotoLine,
@@ -982,8 +1006,12 @@ export const App: React.FC<AppProps> = ({ plugins }) => {
   const renderSidebarCommandRow = (cmd: (typeof EDITOR_COMMANDS)[number]) => {
     const binding = bindings[cmd.id]
     const isRecording = recordingCommand === cmd.id
-    const conflicts = findConflictingCommands(bindings, cmd.id)
-    const conflictNames = conflicts.map((id) => COMMAND_META_MAP[id].title).join('、')
+    const conflicts = findConflictingCommands(bindings, cmd.id, activeCommandIds)
+    const getCommandTitle = (id: EditorCommandId) => {
+      const meta = COMMAND_META_MAP[id]
+      return !activeCapabilities.has('ast') && meta.plainTitle ? meta.plainTitle : meta.title
+    }
+    const conflictNames = conflicts.map((id) => getCommandTitle(id)).join('、')
 
     return (
       <div key={cmd.id} className={`idea-sidebar-row ${isRecording ? 'is-recording' : ''}`}>
@@ -992,7 +1020,7 @@ export const App: React.FC<AppProps> = ({ plugins }) => {
           className="idea-sidebar-action"
           onClick={() => executeCommand(cmd.id, true)}
         >
-          <span className="idea-sidebar-item-title">{cmd.title}</span>
+          <span className="idea-sidebar-item-title">{getCommandTitle(cmd.id)}</span>
         </button>
 
         {conflicts.length > 0 && (
@@ -1055,28 +1083,34 @@ export const App: React.FC<AppProps> = ({ plugins }) => {
           光标 {normSelections.length}
         </span>
 
-        <span className="idea-ast-badge">AST: {astNodeType}</span>
+        <span className="idea-ast-badge">
+          {activeCapabilities.has('ast') ? `AST: ${astNodeType}` : `区间: ${astNodeType}`}
+        </span>
 
         <span className="idea-last-action">{lastActionTitle}</span>
 
         <div className="idea-spacer" />
 
-        <select
-          className="idea-select"
-          aria-label="示例语言"
-          value={languageMode}
-          onChange={(e) => handleChangeLanguage(e.target.value as LanguageMode)}
-        >
-          {pluginRegistry.languages.map((lang) => (
-            <option key={lang.id} value={lang.id}>
-              {lang.label}
-            </option>
-          ))}
-        </select>
+        {pluginRegistry.languages.length > 1 && (
+          <select
+            className="idea-select"
+            aria-label="示例语言"
+            value={languageMode}
+            onChange={(e) => handleChangeLanguage(e.target.value as LanguageMode)}
+          >
+            {pluginRegistry.languages.map((lang) => (
+              <option key={lang.id} value={lang.id}>
+                {lang.label}
+              </option>
+            ))}
+          </select>
+        )}
 
-        <button type="button" className="idea-btn" onClick={() => executeCommand('showOutline', true)}>
-          大纲
-        </button>
+        {activeCapabilities.has('outline') && (
+          <button type="button" className="idea-btn" onClick={() => executeCommand('showOutline', true)}>
+            大纲
+          </button>
+        )}
 
         <button type="button" className="idea-btn" onClick={() => executeCommand('openFind', true)}>
           查找
@@ -1273,10 +1307,15 @@ export const App: React.FC<AppProps> = ({ plugins }) => {
           </div>
 
           {COMMAND_GROUPS.map((group) => {
-            const cmds = EDITOR_COMMANDS.filter((c) => c.group === group)
+            const cmds = EDITOR_COMMANDS.filter(
+              (c) => c.group === group && activeCommandIds.has(c.id),
+            )
+            if (cmds.length === 0) return null
             return (
               <div key={group} className="idea-sidebar-group">
-                <div className="idea-sidebar-group-title">{group}</div>
+                <div className="idea-sidebar-group-title">
+                  {!activeCapabilities.has('ast') && group === 'AST 与括号' ? '选区与括号' : group}
+                </div>
                 {cmds.map((cmd) => renderSidebarCommandRow(cmd))}
               </div>
             )

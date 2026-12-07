@@ -1,7 +1,13 @@
 // src/keymap/keymapModels.ts
 // 定义物理键码 KeyBinding、修饰键格式化、命令清单与跨平台 IDEA 默认快捷键
 
-import { EditorCommandId, EditorCommandMeta, KeyBinding, KeyModifier } from '../types/editor'
+import {
+  EditorCapability,
+  EditorCommandId,
+  EditorCommandMeta,
+  KeyBinding,
+  KeyModifier,
+} from '../types/editor'
 
 // 判断当前运行环境是否为 macOS（用于修饰键符号展示与默认快捷键选择）
 export const IS_MAC =
@@ -27,8 +33,8 @@ export const EDITOR_COMMANDS: EditorCommandMeta[] = [
   { id: 'insertLineAbove', group: '行编辑', title: '上方插入新行' },
   { id: 'moveLineUp', group: '行编辑', title: '向上移动行' },
   { id: 'moveLineDown', group: '行编辑', title: '向下移动行' },
-  { id: 'toggleLineComment', group: '行编辑', title: '注释/取消注释' },
-  { id: 'formatCode', group: '行编辑', title: '格式化代码' },
+  { id: 'toggleLineComment', group: '行编辑', title: '注释/取消注释', requiredCapability: 'comment' },
+  { id: 'formatCode', group: '行编辑', title: '格式化代码', requiredCapability: 'format' },
 
   // 通用按键（渲染在右侧边栏最顶部）
   { id: 'collapseToSingleCursor', group: '通用按键', title: '取消选区/多光标' },
@@ -41,14 +47,14 @@ export const EDITOR_COMMANDS: EditorCommandMeta[] = [
   { id: 'selectAllOccurrences', group: '多光标', title: '选中全部匹配' },
 
   // AST 与括号
-  { id: 'expandSelection', group: 'AST 与括号', title: 'AST 扩大选区' },
-  { id: 'shrinkSelection', group: 'AST 与括号', title: 'AST 缩小选区' },
+  { id: 'expandSelection', group: 'AST 与括号', title: 'AST 扩大选区', plainTitle: '扩大选区' },
+  { id: 'shrinkSelection', group: 'AST 与括号', title: 'AST 缩小选区', plainTitle: '缩小选区' },
   { id: 'jumpToEnclosingOpenBracket', group: 'AST 与括号', title: '跳到外层左括号' },
   { id: 'jumpToInnerBracket', group: 'AST 与括号', title: '内收左括号' },
   { id: 'jumpToMatchingBracket', group: 'AST 与括号', title: '跳到匹配括号' },
-  { id: 'showOutline', group: 'AST 与括号', title: '显示大纲' },
-  { id: 'prevOutlineItem', group: 'AST 与括号', title: '上一个大纲字段' },
-  { id: 'nextOutlineItem', group: 'AST 与括号', title: '下一个大纲字段' },
+  { id: 'showOutline', group: 'AST 与括号', title: '显示大纲', requiredCapability: 'outline' },
+  { id: 'prevOutlineItem', group: 'AST 与括号', title: '上一个大纲字段', requiredCapability: 'outline' },
+  { id: 'nextOutlineItem', group: 'AST 与括号', title: '下一个大纲字段', requiredCapability: 'outline' },
 
   // 查找与替换
   { id: 'openFind', group: '查找与替换', title: '查找' },
@@ -59,6 +65,15 @@ export const EDITOR_COMMANDS: EditorCommandMeta[] = [
 export const COMMAND_META_MAP: Record<EditorCommandId, EditorCommandMeta> = Object.fromEntries(
   EDITOR_COMMANDS.map((item) => [item.id, item]),
 ) as Record<EditorCommandId, EditorCommandMeta>
+
+// 判断指定命令在当前语言/插件能力集合下是否启用
+export function isCommandSupported(
+  commandId: EditorCommandId,
+  capabilities: ReadonlySet<EditorCapability>,
+): boolean {
+  const required = COMMAND_META_MAP[commandId]?.requiredCapability
+  return !required || capabilities.has(required)
+}
 
 // 支持搭配“跳转选中修饰键”同时选中文本的光标跳转命令集合
 export const CURSOR_JUMP_COMMANDS = new Set<EditorCommandId>([
