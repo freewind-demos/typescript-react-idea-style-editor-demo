@@ -691,15 +691,15 @@ export function indentSelections(text: string, selections: SelectionRange[], uni
   return { text: newText, selections: normalizeSelections(nextSelections, newText.length) }
 }
 
-// 读取当前选区文本（供复制到剪贴板使用）
+// 读取当前选区文本（供复制到剪贴板使用；无选区时遵循 IDEA 惯例复制去重后的当前整行）
 export function extractSelectedText(text: string, selections: SelectionRange[]): string {
   const norm = normalizeSelections(selections, text.length)
   const nonEmpty = norm.filter((sel) => sel.anchor !== sel.active)
   if (nonEmpty.length === 0) {
-    // 无选区时遵循 IDEA 惯例：复制当前行
-    const { line } = lineAndColumn(norm[0].active, text)
+    if (text.length === 0) return ''
     const bounds = computeLineBounds(text)
-    return text.slice(bounds[line].start, bounds[line].end) + '\n'
+    const targetLines = uniqueSelectedLines(text, norm)
+    return `${targetLines.map((lineIdx) => text.slice(bounds[lineIdx].start, bounds[lineIdx].end)).join('\n')}\n`
   }
   return nonEmpty
     .map((sel) => {
@@ -707,6 +707,42 @@ export function extractSelectedText(text: string, selections: SelectionRange[]):
       return text.slice(r.start, r.end)
     })
     .join('\n')
+}
+
+// 剪切当前选区：存在非空选区时仅删除各选区；全部为折叠光标时遵循 IDEA 惯例剪切去重后的当前整行
+export function cutSelections(
+  text: string,
+  selections: SelectionRange[],
+): { clipboardText: string; result: TextEditResult } {
+  const norm = normalizeSelections(selections, text.length)
+  const clipboardText = extractSelectedText(text, norm)
+  const nonEmpty = norm.filter((sel) => sel.anchor !== sel.active)
+  if (nonEmpty.length === 0) {
+    return {
+      clipboardText,
+      result: deleteLines(text, norm),
+    }
+  }
+
+  let nextText = ''
+  let cursorPos = 0
+  const nextSelections: SelectionRange[] = []
+  for (const sel of norm) {
+    const range = toOrderedRange(sel)
+    const start = Math.max(range.start, cursorPos)
+    nextText += text.slice(cursorPos, start)
+    nextSelections.push(collapsed(nextText.length))
+    cursorPos = Math.max(cursorPos, range.end)
+  }
+  nextText += text.slice(cursorPos)
+
+  return {
+    clipboardText,
+    result: {
+      text: nextText,
+      selections: normalizeSelections(nextSelections, nextText.length),
+    },
+  }
 }
 
 // MARK: - IDEA 风格首尾锚点可逆列扩展多光标

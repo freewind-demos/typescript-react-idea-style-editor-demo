@@ -14,6 +14,7 @@ import {
 import {
   collapsed,
   computeLineBounds,
+  cutSelections,
   deleteBackward,
   deleteForward,
   deleteLines,
@@ -987,11 +988,8 @@ export const App: React.FC<AppProps> = ({ plugins }) => {
   }, [resetTransientStacks, text.length])
 
   const handleCutSelection = useCallback(() => {
-    const hasSelection = normSelections.some((sel) => sel.anchor !== sel.active)
-    const res = hasSelection
-      ? deleteBackward(text, normSelections, false)
-      : deleteLines(text, normSelections)
-    commitEdit(res.text, res.selections)
+    const { result } = cutSelections(text, normSelections)
+    commitEdit(result.text, result.selections)
   }, [commitEdit, normSelections, text])
 
   const handlePaste = useCallback(

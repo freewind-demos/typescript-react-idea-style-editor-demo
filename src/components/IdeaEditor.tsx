@@ -346,12 +346,30 @@ export const IdeaEditor: React.FC<IdeaEditorProps> = ({
 
   // 隐藏 textarea 键盘处理（仅处理常规编辑键；自定义 IDEA 快捷键由全局监听器优先处理）
   const handleTextareaKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.defaultPrevented) {
+      return
+    }
     // 中文等输入法处于组合态时完全放行，不拦截候选词按键
     if (event.nativeEvent.isComposing || isComposing || event.keyCode === 229) {
       return
     }
 
     const hasCmdOrCtrl = event.metaKey || event.ctrlKey
+
+    // 预填充并选中占位空格，确保无选区时浏览器也会稳定触发原生 copy / cut 剪贴板事件
+    if (hasCmdOrCtrl && !event.altKey && !event.shiftKey && (event.code === 'KeyC' || event.code === 'KeyX')) {
+      const ta = textareaRef.current
+      if (ta) {
+        ta.value = ' '
+        ta.setSelectionRange(0, 1)
+        window.setTimeout(() => {
+          if (textareaRef.current && textareaRef.current.value === ' ') {
+            textareaRef.current.value = ''
+          }
+        }, 0)
+      }
+      return
+    }
 
     // 撤销 / 重做
     if (hasCmdOrCtrl && !event.altKey && event.code === 'KeyZ') {
@@ -454,11 +472,13 @@ export const IdeaEditor: React.FC<IdeaEditorProps> = ({
   // 接管剪贴板复制、剪切与粘贴（支持多光标）
   const handleCopy = (event: React.ClipboardEvent<HTMLTextAreaElement>) => {
     event.preventDefault()
+    event.currentTarget.value = ''
     event.clipboardData.setData('text/plain', extractSelectedText(text, normSelections))
   }
 
   const handleCut = (event: React.ClipboardEvent<HTMLTextAreaElement>) => {
     event.preventDefault()
+    event.currentTarget.value = ''
     event.clipboardData.setData('text/plain', extractSelectedText(text, normSelections))
     onCutSelection()
   }
