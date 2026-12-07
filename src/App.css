@@ -274,7 +274,6 @@ body,
 
 .idea-gutter-line.is-active {
   color: var(--text-primary);
-  font-weight: 600;
 }
 
 /* 右侧代码渲染层 */
@@ -282,6 +281,8 @@ body,
   position: relative;
   flex: 1;
   white-space: pre;
+  font-variant-ligatures: none;
+  font-synthesis: none;
 }
 
 .idea-line-row {
@@ -397,10 +398,9 @@ body,
   white-space: pre;
 }
 
-/* 语法着色令牌颜色 */
+/* 语法着色令牌颜色（统一使用常规字重与正体，保持等宽像素严格对齐） */
 .tok-comment {
   color: var(--tok-comment);
-  font-style: italic;
 }
 
 .tok-string {
@@ -409,7 +409,6 @@ body,
 
 .tok-keyword {
   color: var(--tok-keyword);
-  font-weight: 500;
 }
 
 .tok-type {

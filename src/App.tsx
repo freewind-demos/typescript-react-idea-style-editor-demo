@@ -5,6 +5,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { IdeaEditor } from './components/IdeaEditor'
 import { KeymapModal } from './components/KeymapModal'
 import { SearchBar } from './components/SearchBar'
+import { DEFAULT_EDITOR_FONT_SPEC } from './editor/textMeasure'
 import {
   collapsed,
   deleteBackward,
@@ -37,18 +38,25 @@ import {
 import { TsAstEngine } from './engine/tsAstEngine'
 import {
   COMMAND_META_MAP,
-  createDefaultBindings,
   EDITOR_COMMANDS,
   formatKeyBinding,
   keyBindingFromEvent,
+  modifierFromCode,
 } from './keymap/keymapModels'
-import { KeymapMap, loadKeymap, matchCommandInKeymap, saveKeymap } from './keymap/keymapStore'
+import {
+  createDefaultKeymapConfig,
+  KeymapConfig,
+  loadKeymapConfig,
+  matchCommandWithSelection,
+  saveKeymapConfig,
+} from './keymap/keymapStore'
 import { INITIAL_CODE_SAMPLE } from './sample/codeSample'
 import {
   COMMAND_GROUPS,
   ColumnCaretAnchor,
   EditorCommandId,
   EditorSnapshot,
+  KeyModifier,
   SelectionRange,
   TextRange,
 } from './types/editor'
@@ -67,9 +75,10 @@ export const App: React.FC = () => {
   const redoStackRef = useRef<EditorSnapshot[]>([])
   const lastTypingTimeRef = useRef<number>(0)
 
-  // IDEA 特色状态：可逆列扩展锚点与 AST 缩小选区历史栈
+  // IDEA 特色状态：可逆列扩展锚点、AST 缩小选区历史栈与运行时字体描述符
   const columnCaretAnchorRef = useRef<ColumnCaretAnchor | null>(null)
   const selectionHistoryRef = useRef<SelectionRange[]>([])
+  const fontSpecRef = useRef<string>(DEFAULT_EDITOR_FONT_SPEC)
 
   // 焦点追踪与主动聚焦脉冲
   const [isEditorFocused, setIsEditorFocused] = useState<boolean>(true)
@@ -83,10 +92,12 @@ export const App: React.FC = () => {
   const [activeSearchIndex, setActiveSearchIndex] = useState<number | null>(null)
   const [searchFocusTick, setSearchFocusTick] = useState<number>(0)
 
-  // 快捷键设置状态
-  const [bindings, setBindings] = useState<KeymapMap>(() => loadKeymap())
+  // 快捷键与跳转选中修饰键配置状态
+  const [keymapConfig, setKeymapConfig] = useState<KeymapConfig>(() => loadKeymapConfig())
+  const { bindings, selectionModifier } = keymapConfig
   const [isKeymapOpen, setIsKeymapOpen] = useState<boolean>(false)
   const [recordingCommand, setRecordingCommand] = useState<EditorCommandId | null>(null)
+  const [recordingSelectionModifier, setRecordingSelectionModifier] = useState<boolean>(false)
 
   // AST 引擎实例：随 text 变更同步重析整棵语法树
   const astEngine = useMemo(() => new TsAstEngine(), [])
@@ -285,10 +296,11 @@ export const App: React.FC = () => {
     focusEditor()
   }, [focusEditor])
 
-  // 统一执行全部 24 个 IDEA 风格编辑器命令
+  // 统一执行全部 24 个 IDEA 风格编辑器命令（支持光标跳转命令同时延伸选区）
   const executeCommand = useCallback(
-    (commandId: EditorCommandId, fromSidebar = false) => {
-      setLastActionTitle(COMMAND_META_MAP[commandId].title)
+    (commandId: EditorCommandId, fromSidebar = false, extendSelection = false) => {
+      const baseTitle = COMMAND_META_MAP[commandId].title
+      setLastActionTitle(extendSelection ? `${baseTitle}（选中）` : baseTitle)
 
       switch (commandId) {
         case 'openFind':
@@ -299,11 +311,18 @@ export const App: React.FC = () => {
           return
         case 'openKeymap':
           setRecordingCommand(null)
+          setRecordingSelectionModifier(false)
           setIsKeymapOpen(true)
           return
         case 'cloneCaretBelow': {
           selectionHistoryRef.current = []
-          const res = updateColumnCarets('down', text, normSelections, columnCaretAnchorRef.current)
+          const res = updateColumnCarets(
+            'down',
+            text,
+            normSelections,
+            columnCaretAnchorRef.current,
+            fontSpecRef.current,
+          )
           columnCaretAnchorRef.current = res.nextAnchor
           setSelections(res.selections)
           if (fromSidebar) focusEditor()
@@ -311,7 +330,13 @@ export const App: React.FC = () => {
         }
         case 'cloneCaretAbove': {
           selectionHistoryRef.current = []
-          const res = updateColumnCarets('up', text, normSelections, columnCaretAnchorRef.current)
+          const res = updateColumnCarets(
+            'up',
+            text,
+            normSelections,
+            columnCaretAnchorRef.current,
+            fontSpecRef.current,
+          )
           columnCaretAnchorRef.current = res.nextAnchor
           setSelections(res.selections)
           if (fromSidebar) focusEditor()
@@ -347,7 +372,11 @@ export const App: React.FC = () => {
           selectionHistoryRef.current = []
           const openLoc = astEngine.enclosingOpenBracketLocation(primarySelection.active)
           if (openLoc !== null) {
-            setSelections([collapsed(openLoc)])
+            setSelections([
+              extendSelection
+                ? { anchor: primarySelection.anchor, active: openLoc }
+                : collapsed(openLoc),
+            ])
           }
           if (fromSidebar) focusEditor()
           return
@@ -357,7 +386,11 @@ export const App: React.FC = () => {
           selectionHistoryRef.current = []
           const info = astEngine.matchingBracket(primarySelection.active)
           if (info) {
-            setSelections([collapsed(info.targetLocation)])
+            setSelections([
+              extendSelection
+                ? { anchor: primarySelection.anchor, active: info.targetLocation }
+                : collapsed(info.targetLocation),
+            ])
           }
           if (fromSidebar) focusEditor()
           return
@@ -365,37 +398,37 @@ export const App: React.FC = () => {
         case 'moveToLineStart':
           columnCaretAnchorRef.current = null
           selectionHistoryRef.current = []
-          setSelections(moveToLineStart(text, normSelections))
+          setSelections(moveToLineStart(text, normSelections, extendSelection))
           if (fromSidebar) focusEditor()
           return
         case 'moveToLineEnd':
           columnCaretAnchorRef.current = null
           selectionHistoryRef.current = []
-          setSelections(moveToLineEnd(text, normSelections))
+          setSelections(moveToLineEnd(text, normSelections, extendSelection))
           if (fromSidebar) focusEditor()
           return
         case 'moveToFileStart':
           columnCaretAnchorRef.current = null
           selectionHistoryRef.current = []
-          setSelections(moveToFileStart())
+          setSelections(moveToFileStart(text, normSelections, extendSelection))
           if (fromSidebar) focusEditor()
           return
         case 'moveToFileEnd':
           columnCaretAnchorRef.current = null
           selectionHistoryRef.current = []
-          setSelections(moveToFileEnd(text))
+          setSelections(moveToFileEnd(text, normSelections, extendSelection))
           if (fromSidebar) focusEditor()
           return
         case 'moveWordLeft':
           columnCaretAnchorRef.current = null
           selectionHistoryRef.current = []
-          setSelections(moveWordLeft(text, normSelections))
+          setSelections(moveWordLeft(text, normSelections, extendSelection))
           if (fromSidebar) focusEditor()
           return
         case 'moveWordRight':
           columnCaretAnchorRef.current = null
           selectionHistoryRef.current = []
-          setSelections(moveWordRight(text, normSelections))
+          setSelections(moveWordRight(text, normSelections, extendSelection))
           if (fromSidebar) focusEditor()
           return
         case 'deleteLine': {
@@ -466,7 +499,39 @@ export const App: React.FC = () => {
         return
       }
 
-      // 1. 正在录制新快捷键
+      // 1. 正在录制“跳转时同时选中”修饰键
+      if (recordingSelectionModifier) {
+        event.preventDefault()
+        event.stopPropagation()
+
+        if (event.code === 'Escape' && !event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey) {
+          setRecordingSelectionModifier(false)
+          return
+        }
+
+        const capturedMod: KeyModifier | null =
+          modifierFromCode(event.code) ??
+          (event.shiftKey
+            ? 'shift'
+            : event.altKey
+              ? 'alt'
+              : event.ctrlKey
+                ? 'ctrl'
+                : event.metaKey
+                  ? 'meta'
+                  : null)
+        if (capturedMod) {
+          setKeymapConfig((prev) => {
+            const next: KeymapConfig = { ...prev, selectionModifier: capturedMod }
+            saveKeymapConfig(next)
+            return next
+          })
+          setRecordingSelectionModifier(false)
+        }
+        return
+      }
+
+      // 2. 正在录制普通命令快捷键
       if (recordingCommand) {
         event.preventDefault()
         event.stopPropagation()
@@ -478,9 +543,12 @@ export const App: React.FC = () => {
 
         const newBinding = keyBindingFromEvent(event)
         if (newBinding) {
-          setBindings((prev) => {
-            const next: KeymapMap = { ...prev, [recordingCommand]: newBinding }
-            saveKeymap(next)
+          setKeymapConfig((prev) => {
+            const next: KeymapConfig = {
+              ...prev,
+              bindings: { ...prev.bindings, [recordingCommand]: newBinding },
+            }
+            saveKeymapConfig(next)
             return next
           })
           setRecordingCommand(null)
@@ -488,7 +556,7 @@ export const App: React.FC = () => {
         return
       }
 
-      // 2. 快捷键设置弹窗开启时不拦截编辑命令，仅允许 Escape 关闭弹窗
+      // 3. 快捷键设置弹窗开启时不拦截编辑命令，仅允许 Escape 关闭弹窗
       if (isKeymapOpen) {
         if (event.code === 'Escape') {
           event.preventDefault()
@@ -498,7 +566,7 @@ export const App: React.FC = () => {
         return
       }
 
-      // 3. 搜索栏打开时按 Escape 直接关闭搜索栏
+      // 4. 搜索栏打开时按 Escape 直接关闭搜索栏
       if (
         isSearchBarVisible &&
         event.code === 'Escape' &&
@@ -512,32 +580,36 @@ export const App: React.FC = () => {
         return
       }
 
-      const matched = matchCommandInKeymap(bindings, event)
+      const matched = matchCommandWithSelection(bindings, selectionModifier, event)
       if (!matched) {
         return
       }
 
-      // 4. 面板级命令（查找、替换、快捷键设置）在任意焦点下均可触发
-      if (matched === 'openFind' || matched === 'openReplace' || matched === 'openKeymap') {
+      // 5. 面板级命令（查找、替换、快捷键设置）在任意焦点下均可触发
+      if (
+        matched.commandId === 'openFind' ||
+        matched.commandId === 'openReplace' ||
+        matched.commandId === 'openKeymap'
+      ) {
         event.preventDefault()
         event.stopPropagation()
-        executeCommand(matched)
+        executeCommand(matched.commandId)
         return
       }
 
-      // 5. 编辑命令仅在编辑器聚焦时触发
+      // 6. 编辑与导航命令仅在编辑器聚焦时触发
       if (!isEditorFocused) {
         return
       }
 
       // 只有 1 个光标时放行 Escape
-      if (matched === 'collapseToSingleCursor' && normSelections.length <= 1) {
+      if (matched.commandId === 'collapseToSingleCursor' && normSelections.length <= 1) {
         return
       }
 
       event.preventDefault()
       event.stopPropagation()
-      executeCommand(matched)
+      executeCommand(matched.commandId, false, matched.extendSelection)
     }
 
     window.addEventListener('keydown', handleGlobalKeyDown, { capture: true })
@@ -552,6 +624,8 @@ export const App: React.FC = () => {
     isSearchBarVisible,
     normSelections.length,
     recordingCommand,
+    recordingSelectionModifier,
+    selectionModifier,
   ])
 
   // 编辑器内部直传回调（鼠标、打字、退格、换行、箭头、剪贴板）
@@ -611,7 +685,7 @@ export const App: React.FC = () => {
     (direction: 'up' | 'down', extend: boolean) => {
       columnCaretAnchorRef.current = null
       selectionHistoryRef.current = []
-      setSelections(moveVertically(direction, text, normSelections, extend))
+      setSelections(moveVertically(direction, text, normSelections, extend, fontSpecRef.current))
     },
     [normSelections, text],
   )
@@ -704,6 +778,7 @@ export const App: React.FC = () => {
             searchRanges={searchMatches}
             activeSearchIndex={activeSearchIndex}
             bracketRanges={bracketRanges}
+            selectionModifier={selectionModifier}
             isFocused={isEditorFocused}
             focusRequestTick={focusRequestTick}
             onSelectionsChange={handleSelectionsChange}
@@ -720,6 +795,9 @@ export const App: React.FC = () => {
             onUndo={handleUndo}
             onRedo={handleRedo}
             onFocusChange={setIsEditorFocused}
+            onFontSpecResolved={(spec) => {
+              fontSpecRef.current = spec
+            }}
           />
         </section>
 
@@ -756,26 +834,47 @@ export const App: React.FC = () => {
       {isKeymapOpen && (
         <KeymapModal
           bindings={bindings}
+          selectionModifier={selectionModifier}
           recordingCommand={recordingCommand}
-          onStartRecording={(cmdId) => setRecordingCommand(cmdId)}
+          recordingSelectionModifier={recordingSelectionModifier}
+          onStartRecording={(cmdId) => {
+            setRecordingSelectionModifier(false)
+            setRecordingCommand(cmdId)
+          }}
           onCancelRecording={() => setRecordingCommand(null)}
+          onStartRecordingSelectionModifier={() => {
+            setRecordingCommand(null)
+            setRecordingSelectionModifier(true)
+          }}
+          onCancelRecordingSelectionModifier={() => setRecordingSelectionModifier(false)}
+          onClearSelectionModifier={() => {
+            setRecordingSelectionModifier(false)
+            setKeymapConfig((prev) => {
+              const next: KeymapConfig = { ...prev, selectionModifier: null }
+              saveKeymapConfig(next)
+              return next
+            })
+          }}
           onClearBinding={(cmdId) => {
             setRecordingCommand((curr) => (curr === cmdId ? null : curr))
-            setBindings((prev) => {
-              const next = { ...prev }
-              delete next[cmdId]
-              saveKeymap(next)
+            setKeymapConfig((prev) => {
+              const nextBindings = { ...prev.bindings }
+              delete nextBindings[cmdId]
+              const next: KeymapConfig = { ...prev, bindings: nextBindings }
+              saveKeymapConfig(next)
               return next
             })
           }}
           onResetDefaults={() => {
             setRecordingCommand(null)
-            const defaults = createDefaultBindings()
-            saveKeymap(defaults)
-            setBindings(defaults)
+            setRecordingSelectionModifier(false)
+            const defaults = createDefaultKeymapConfig()
+            saveKeymapConfig(defaults)
+            setKeymapConfig(defaults)
           }}
           onClose={() => {
             setRecordingCommand(null)
+            setRecordingSelectionModifier(false)
             setIsKeymapOpen(false)
             focusEditor()
           }}

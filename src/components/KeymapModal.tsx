@@ -1,17 +1,27 @@
 // src/components/KeymapModal.tsx
-// 快捷键配置弹窗：按分组展示全部命令，支持实时物理按键录制、清除、冲突标注与恢复默认
+// 快捷键配置弹窗：支持配置“跳转选中修饰键”以及全部命令的物理按键录制、清除、冲突标注与恢复默认
 
 import React from 'react'
-import { COMMAND_META_MAP, EDITOR_COMMANDS, formatKeyBinding } from '../keymap/keymapModels'
+import {
+  COMMAND_META_MAP,
+  EDITOR_COMMANDS,
+  formatKeyBinding,
+  formatSelectionModifier,
+} from '../keymap/keymapModels'
 import { findConflictingCommands, KeymapMap } from '../keymap/keymapStore'
-import { COMMAND_GROUPS, EditorCommandId } from '../types/editor'
+import { COMMAND_GROUPS, EditorCommandId, KeyModifier } from '../types/editor'
 
 // 快捷键设置弹窗组件属性
 export interface KeymapModalProps {
   bindings: KeymapMap
+  selectionModifier: KeyModifier | null
   recordingCommand: EditorCommandId | null
+  recordingSelectionModifier: boolean
   onStartRecording: (commandId: EditorCommandId) => void
   onCancelRecording: () => void
+  onStartRecordingSelectionModifier: () => void
+  onCancelRecordingSelectionModifier: () => void
+  onClearSelectionModifier: () => void
   onClearBinding: (commandId: EditorCommandId) => void
   onResetDefaults: () => void
   onClose: () => void
@@ -19,9 +29,14 @@ export interface KeymapModalProps {
 
 export const KeymapModal: React.FC<KeymapModalProps> = ({
   bindings,
+  selectionModifier,
   recordingCommand,
+  recordingSelectionModifier,
   onStartRecording,
   onCancelRecording,
+  onStartRecordingSelectionModifier,
+  onCancelRecordingSelectionModifier,
+  onClearSelectionModifier,
   onClearBinding,
   onResetDefaults,
   onClose,
@@ -53,6 +68,50 @@ export const KeymapModal: React.FC<KeymapModalProps> = ({
         </div>
 
         <div className="idea-modal-body">
+          {/* 通用修饰键：控制所有光标跳转快捷键按住该修饰键时是否同时选中 */}
+          <div className="idea-keymap-group">
+            <div className="idea-keymap-group-title">通用修饰键</div>
+
+            <div className="idea-keymap-row">
+              <span className="idea-keymap-name">跳转时同时选中</span>
+
+              <div className="idea-spacer" />
+
+              <span
+                className={`idea-key-pill ${recordingSelectionModifier ? 'is-recording' : ''} ${
+                  !selectionModifier && !recordingSelectionModifier ? 'is-empty' : ''
+                }`}
+              >
+                {recordingSelectionModifier
+                  ? '请按下修饰键...'
+                  : selectionModifier
+                    ? formatSelectionModifier(selectionModifier)
+                    : '未设置'}
+              </span>
+
+              <button
+                type="button"
+                className="idea-btn idea-btn-fixed"
+                onClick={() =>
+                  recordingSelectionModifier
+                    ? onCancelRecordingSelectionModifier()
+                    : onStartRecordingSelectionModifier()
+                }
+              >
+                {recordingSelectionModifier ? '取消' : selectionModifier ? '修改' : '录制'}
+              </button>
+
+              <button
+                type="button"
+                className="idea-btn"
+                disabled={!selectionModifier}
+                onClick={onClearSelectionModifier}
+              >
+                清除
+              </button>
+            </div>
+          </div>
+
           {COMMAND_GROUPS.map((group) => {
             const groupCommands = EDITOR_COMMANDS.filter((cmd) => cmd.group === group)
             return (

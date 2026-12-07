@@ -23,14 +23,14 @@ export type CaretDirection = 'up' | 'down'
 // 水平移动方向
 export type HorizontalDirection = 'left' | 'right'
 
-// IDEA 风格可逆列光标状态：记录锚点行、当前头行与目标列号
+// IDEA 风格可逆列光标状态：记录锚点行、当前头行与视觉水平像素坐标
 export interface ColumnCaretAnchor {
   // 最初发起列扩展的行号（0-based）
   anchorLine: number
   // 当前扩展或回缩到的活动行号（0-based）
   headLine: number
-  // 发起扩展时锁定的列号（0-based）
-  column: number
+  // 发起扩展时锁定的视觉水平像素偏移（保证中英文混排时多列光标垂直对齐）
+  targetX: number
 }
 
 // 单次文本编辑操作的返回结果

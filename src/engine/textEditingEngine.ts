@@ -1,6 +1,7 @@
 // src/engine/textEditingEngine.ts
 // 纯函数式文本与多光标变换引擎：实现行操作、词导航、普通打字/退格、IDEA 可逆多光标与全篇检索
 
+import { findColumnAtX, measurePrefixWidth } from '../editor/textMeasure'
 import {
   CaretDirection,
   ColumnCaretAnchor,
@@ -208,14 +209,32 @@ export function moveToLineEnd(text: string, selections: SelectionRange[], extend
   })
 }
 
-// 跳到文件头
-export function moveToFileStart(): SelectionRange[] {
-  return [collapsed(0)]
+// 跳到文件头（支持按住选中修饰键延伸当前主选区）
+export function moveToFileStart(
+  text = '',
+  selections: SelectionRange[] = [],
+  extendSelection = false,
+): SelectionRange[] {
+  if (!extendSelection) {
+    return [collapsed(0)]
+  }
+  const norm = normalizeSelections(selections, text.length)
+  const anchor = norm[0]?.anchor ?? 0
+  return [{ anchor, active: 0 }]
 }
 
-// 跳到文件尾
-export function moveToFileEnd(text: string): SelectionRange[] {
-  return [collapsed(text.length)]
+// 跳到文件尾（支持按住选中修饰键延伸当前主选区）
+export function moveToFileEnd(
+  text: string,
+  selections: SelectionRange[] = [],
+  extendSelection = false,
+): SelectionRange[] {
+  if (!extendSelection) {
+    return [collapsed(text.length)]
+  }
+  const norm = normalizeSelections(selections, text.length)
+  const anchor = norm[norm.length - 1]?.anchor ?? 0
+  return [{ anchor, active: text.length }]
 }
 
 // 计算从某偏移向左跳一个词的新偏移
@@ -283,23 +302,27 @@ export function moveHorizontally(
   return normalizeSelections(norm, text.length)
 }
 
-// 上下移动光标（支持 Shift 扩选与所有多光标同步升降）
+// 上下移动光标（按视觉水平像素坐标跨行对齐，支持 Shift 扩选与多光标同步升降）
 export function moveVertically(
   direction: CaretDirection,
   text: string,
   selections: SelectionRange[],
   extendSelection: boolean,
+  fontSpec: string,
 ): SelectionRange[] {
   const bounds = computeLineBounds(text)
+  const lines = text.split('\n')
   const norm = normalizeSelections(selections, text.length).map((sel) => {
     const { line, column } = lineAndColumn(sel.active, text)
     const nextLine = direction === 'up' ? Math.max(0, line - 1) : Math.min(bounds.length - 1, line + 1)
-    const nextOffset =
-      nextLine === line
-        ? direction === 'up'
-          ? 0
-          : text.length
-        : offsetAt(nextLine, column, text)
+    let nextOffset: number
+    if (nextLine === line) {
+      nextOffset = direction === 'up' ? 0 : text.length
+    } else {
+      const targetX = measurePrefixWidth(lines[line] ?? '', column, fontSpec)
+      const targetCol = findColumnAtX(lines[nextLine] ?? '', targetX, fontSpec)
+      nextOffset = bounds[nextLine].start + targetCol
+    }
     return extendSelection ? { anchor: sel.anchor, active: nextOffset } : collapsed(nextOffset)
   })
   return normalizeSelections(norm, text.length)
@@ -684,14 +707,16 @@ export function extractSelectedText(text: string, selections: SelectionRange[]):
 
 // MARK: - IDEA 风格首尾锚点可逆列扩展多光标
 
-// 向下或向上增减列光标：反向按键时收缩 headLine，同向按键时继续延伸
+// 向下或向上增减列光标：按视觉水平像素坐标对齐，反向按键时收缩 headLine
 export function updateColumnCarets(
   direction: CaretDirection,
   text: string,
   currentSelections: SelectionRange[],
   anchorState: ColumnCaretAnchor | null,
+  fontSpec: string,
 ): { selections: SelectionRange[]; nextAnchor: ColumnCaretAnchor } {
-  const lineCount = computeLineBounds(text).length
+  const bounds = computeLineBounds(text)
+  const lines = text.split('\n')
   const primary = currentSelections[0] ?? collapsed(0)
   const primaryLC = lineAndColumn(primary.active, text)
 
@@ -700,11 +725,11 @@ export function updateColumnCarets(
     : {
         anchorLine: primaryLC.line,
         headLine: primaryLC.line,
-        column: primaryLC.column,
+        targetX: measurePrefixWidth(lines[primaryLC.line] ?? '', primaryLC.column, fontSpec),
       }
 
   if (direction === 'down') {
-    if (anchor.headLine < lineCount - 1) {
+    if (anchor.headLine < bounds.length - 1) {
       anchor.headLine += 1
     }
   } else if (anchor.headLine > 0) {
@@ -716,7 +741,8 @@ export function updateColumnCarets(
   const selections: SelectionRange[] = []
 
   for (let lineIdx = lower; lineIdx <= upper; lineIdx += 1) {
-    selections.push(collapsed(offsetAt(lineIdx, anchor.column, text)))
+    const col = findColumnAtX(lines[lineIdx] ?? '', anchor.targetX, fontSpec)
+    selections.push(collapsed(bounds[lineIdx].start + col))
   }
 
   return { selections, nextAnchor: anchor }

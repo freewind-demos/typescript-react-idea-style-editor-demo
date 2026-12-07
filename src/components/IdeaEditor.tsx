@@ -12,6 +12,7 @@ import {
 } from '../engine/textEditingEngine'
 import {
   computeLineRect,
+  DEFAULT_EDITOR_FONT_SPEC,
   EDITOR_FONT_FAMILY,
   EDITOR_FONT_SIZE,
   EDITOR_LINE_HEIGHT,
@@ -21,7 +22,8 @@ import {
   LineHighlightRect,
   measurePrefixWidth,
 } from '../editor/textMeasure'
-import { HighlightSpan, SelectionRange, TextRange } from '../types/editor'
+import { extractModifiers } from '../keymap/keymapModels'
+import { HighlightSpan, KeyModifier, SelectionRange, TextRange } from '../types/editor'
 
 // 编辑器组件输入属性
 export interface IdeaEditorProps {
@@ -32,6 +34,7 @@ export interface IdeaEditorProps {
   searchRanges: TextRange[]
   activeSearchIndex: number | null
   bracketRanges: TextRange[]
+  selectionModifier: KeyModifier | null
   isFocused: boolean
   focusRequestTick: number
   onSelectionsChange: (next: SelectionRange[]) => void
@@ -48,6 +51,7 @@ export interface IdeaEditorProps {
   onUndo: () => void
   onRedo: () => void
   onFocusChange: (focused: boolean) => void
+  onFontSpecResolved?: (fontSpec: string) => void
 }
 
 // 将单行文本按语法高亮区间拆分成 React 片段
@@ -114,6 +118,7 @@ export const IdeaEditor: React.FC<IdeaEditorProps> = ({
   searchRanges,
   activeSearchIndex,
   bracketRanges,
+  selectionModifier,
   isFocused,
   focusRequestTick,
   onSelectionsChange,
@@ -130,13 +135,14 @@ export const IdeaEditor: React.FC<IdeaEditorProps> = ({
   onUndo,
   onRedo,
   onFocusChange,
+  onFontSpecResolved,
 }) => {
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const codeLayerRef = useRef<HTMLDivElement | null>(null)
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
 
   // 运行时实际解析字体字符串（随系统字体回退链自动对齐）
-  const [fontSpec, setFontSpec] = useState(`${EDITOR_FONT_SIZE}px ${EDITOR_FONT_FAMILY}`)
+  const [fontSpec, setFontSpec] = useState(DEFAULT_EDITOR_FONT_SPEC)
   // 输入法组合态标记与当前候选中字符
   const [isComposing, setIsComposing] = useState(false)
   const [compositionText, setCompositionText] = useState('')
@@ -160,15 +166,15 @@ export const IdeaEditor: React.FC<IdeaEditorProps> = ({
     setBlinkEpoch((prev) => prev + 1)
   }, [text, selections])
 
-  // 读取 DOM 实际计算字体，保证 Canvas 测量与屏幕排版 100% 像素对齐
+  // 读取 DOM 实际计算字体（不含 line-height），保证 Canvas 测量与屏幕排版 100% 像素对齐
   useLayoutEffect(() => {
     if (codeLayerRef.current) {
-      const computed = window.getComputedStyle(codeLayerRef.current).font
-      if (computed) {
-        setFontSpec(computed)
-      }
+      const style = window.getComputedStyle(codeLayerRef.current)
+      const resolved = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`
+      setFontSpec(resolved)
+      onFontSpecResolved?.(resolved)
     }
-  }, [])
+  }, [onFontSpecResolved])
 
   // 外部请求恢复焦点（如关闭搜索栏、点击右侧速览命令后）
   useEffect(() => {
@@ -362,26 +368,25 @@ export const IdeaEditor: React.FC<IdeaEditorProps> = ({
       return
     }
 
-    // 方向键导航与 Shift 选区（未被用户重映射为自定义命令时生效）
-    if (event.code === 'ArrowLeft' && !hasCmdOrCtrl && !event.altKey) {
-      event.preventDefault()
-      onHorizontalArrow('left', event.shiftKey)
-      return
-    }
-    if (event.code === 'ArrowRight' && !hasCmdOrCtrl && !event.altKey) {
-      event.preventDefault()
-      onHorizontalArrow('right', event.shiftKey)
-      return
-    }
-    if (event.code === 'ArrowUp' && !hasCmdOrCtrl && !event.altKey) {
-      event.preventDefault()
-      onVerticalArrow('up', event.shiftKey)
-      return
-    }
-    if (event.code === 'ArrowDown' && !hasCmdOrCtrl && !event.altKey) {
-      event.preventDefault()
-      onVerticalArrow('down', event.shiftKey)
-      return
+    // 方向键导航与可配置“跳转选中修饰键”扩选（未被快捷键体系优先消费时生效）
+    const isArrowKey =
+      event.code === 'ArrowLeft' ||
+      event.code === 'ArrowRight' ||
+      event.code === 'ArrowUp' ||
+      event.code === 'ArrowDown'
+
+    if (isArrowKey) {
+      const mods = extractModifiers(event.nativeEvent)
+      const extend =
+        selectionModifier !== null && mods.length === 1 && mods[0] === selectionModifier
+      if (mods.length === 0 || extend) {
+        event.preventDefault()
+        if (event.code === 'ArrowLeft') onHorizontalArrow('left', extend)
+        else if (event.code === 'ArrowRight') onHorizontalArrow('right', extend)
+        else if (event.code === 'ArrowUp') onVerticalArrow('up', extend)
+        else onVerticalArrow('down', extend)
+        return
+      }
     }
 
     // Backspace / Delete

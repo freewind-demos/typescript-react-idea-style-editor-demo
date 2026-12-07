@@ -49,6 +49,18 @@ export const COMMAND_META_MAP: Record<EditorCommandId, EditorCommandMeta> = Obje
   EDITOR_COMMANDS.map((item) => [item.id, item]),
 ) as Record<EditorCommandId, EditorCommandMeta>
 
+// 支持搭配“跳转选中修饰键”同时选中文本的光标跳转命令集合
+export const CURSOR_JUMP_COMMANDS = new Set<EditorCommandId>([
+  'moveToLineStart',
+  'moveToLineEnd',
+  'moveToFileStart',
+  'moveToFileEnd',
+  'moveWordLeft',
+  'moveWordRight',
+  'jumpToEnclosingOpenBracket',
+  'jumpToMatchingBracket',
+])
+
 // 修饰键标准排序权重：⌃⌥⇧⌘
 const MODIFIER_ORDER: Record<KeyModifier, number> = {
   ctrl: 0,
@@ -85,6 +97,35 @@ const PURE_MODIFIER_CODES = new Set([
   'MetaRight',
   'CapsLock',
 ])
+
+// 将单个修饰键格式化为易读名称（供“跳转选中修饰键”设置展示）
+export function formatSelectionModifier(mod: KeyModifier): string {
+  if (IS_MAC) {
+    const names: Record<KeyModifier, string> = {
+      ctrl: '⌃ Control',
+      alt: '⌥ Option',
+      shift: '⇧ Shift',
+      meta: '⌘ Command',
+    }
+    return names[mod]
+  }
+  const names: Record<KeyModifier, string> = {
+    ctrl: 'Ctrl',
+    alt: 'Alt',
+    shift: 'Shift',
+    meta: 'Meta',
+  }
+  return names[mod]
+}
+
+// 从纯修饰键物理 code 解析对应的修饰键类型（用于录制“跳转选中修饰键”）
+export function modifierFromCode(code: string): KeyModifier | null {
+  if (code === 'ShiftLeft' || code === 'ShiftRight') return 'shift'
+  if (code === 'AltLeft' || code === 'AltRight') return 'alt'
+  if (code === 'ControlLeft' || code === 'ControlRight') return 'ctrl'
+  if (code === 'MetaLeft' || code === 'MetaRight') return 'meta'
+  return null
+}
 
 // 从浏览器 KeyboardEvent 中提取标准化的修饰键数组
 export function extractModifiers(event: KeyboardEvent): KeyModifier[] {
@@ -180,6 +221,24 @@ export function matchesKeyBinding(binding: KeyBinding, event: KeyboardEvent): bo
   const eventMods = extractModifiers(event)
   if (eventMods.length !== binding.modifiers.length) return false
   const sortedA = [...eventMods].sort()
+  const sortedB = [...binding.modifiers].sort()
+  return sortedA.every((item, idx) => item === sortedB[idx])
+}
+
+// 剥离“跳转选中修饰键”后判断是否命中该命令绑定
+export function matchesBindingWithExtraModifier(
+  binding: KeyBinding,
+  event: KeyboardEvent,
+  extraModifier: KeyModifier,
+): boolean {
+  if (event.code !== binding.code) return false
+  // 若命令本身已包含该修饰键，则不作为额外扩展触发，避免冲突
+  if (binding.modifiers.includes(extraModifier)) return false
+  const eventMods = extractModifiers(event)
+  if (!eventMods.includes(extraModifier)) return false
+  const stripped = eventMods.filter((m) => m !== extraModifier)
+  if (stripped.length !== binding.modifiers.length) return false
+  const sortedA = [...stripped].sort()
   const sortedB = [...binding.modifiers].sort()
   return sortedA.every((item, idx) => item === sortedB[idx])
 }

@@ -8,6 +8,8 @@ export const EDITOR_FONT_SIZE = 14
 export const EDITOR_LINE_HEIGHT = 22
 export const EDITOR_FONT_FAMILY =
   'ui-monospace, "SF Mono", Menlo, Monaco, "Cascadia Mono", Consolas, monospace'
+// 默认 Canvas 字体描述符（统一使用 400 字重正体，与 DOM 渲染保持完全一致）
+export const DEFAULT_EDITOR_FONT_SPEC = `400 ${EDITOR_FONT_SIZE}px ${EDITOR_FONT_FAMILY}`
 export const EDITOR_PADDING_X = 12
 export const EDITOR_PADDING_Y = 10
 
