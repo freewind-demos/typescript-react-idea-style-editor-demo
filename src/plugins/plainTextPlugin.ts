@@ -3,6 +3,7 @@
 
 import {
   collectBracketPairRanges,
+  doesLineCrossAnyScope,
   findEnclosingOpenBracket,
   findMatchingBracketInSource,
   pickExpandedCandidate,
@@ -44,7 +45,9 @@ export class PlainTextAnalyzer implements LanguageAnalyzer {
     const bounds = computeLineBounds(this.source)
     const { line } = lineAndColumn(ordered.start, this.source)
     if (bounds[line]) {
-      candidates.push(bounds[line])
+      if (!doesLineCrossAnyScope(bounds[line], candidates)) {
+        candidates.push(bounds[line])
+      }
       // 连续非空行组成自然段落层
       if (lines[line].trim().length > 0) {
         let pStart = line

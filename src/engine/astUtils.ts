@@ -120,6 +120,23 @@ export function collectBracketPairRanges(source: string, nonCodeRanges: readonly
   return ranges
 }
 
+const SINGLE_CHAR_PUNCTUATION = new Set(['(', ')', '[', ']', '{', '}', ';', ','])
+
+// 判断是否为独立的单字符语法标点叶节点（如孤立的 `{`、`}`），避免扩选停在单个括号字符上
+export function isStandalonePunctuationToken(isNamed: boolean, text: string): boolean {
+  return !isNamed && text.length === 1 && SINGLE_CHAR_PUNCTUATION.has(text)
+}
+
+// 判断单行范围是否与已有 AST 节点或配对括号区间发生跨边界部分重叠
+// 若当前行包含跨行块/表达式的起止边界（如 `export class Foo {`），直接选整行会破坏语法结构
+export function doesLineCrossAnyScope(line: TextRange, scopes: readonly TextRange[]): boolean {
+  return scopes.some(
+    (s) =>
+      (s.start >= line.start && s.start < line.end && s.end > line.end) ||
+      (s.start < line.start && s.end > line.start && s.end <= line.end),
+  )
+}
+
 // 从候选区间列表中挑出严格包含并大于当前选区的最小区间（保留选区方向）
 export function pickExpandedCandidate(
   selection: SelectionRange,

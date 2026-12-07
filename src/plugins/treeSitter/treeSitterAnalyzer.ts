@@ -5,8 +5,10 @@
 import { Node, Tree } from 'web-tree-sitter'
 import {
   collectBracketPairRanges,
+  doesLineCrossAnyScope,
   findEnclosingOpenBracket,
   findMatchingBracketInSource,
+  isStandalonePunctuationToken,
   pickExpandedCandidate,
 } from '../../engine/astUtils'
 import { LanguageAnalyzer } from '../../engine/editorPlugins'
@@ -657,7 +659,7 @@ export class TreeSitterAnalyzer implements LanguageAnalyzer {
     const addNodeChain = (rootNode: Node) => {
       let cur: Node | null = rootNode.descendantForIndex(ordered.start, ordered.end)
       while (cur) {
-        if (cur.endIndex > cur.startIndex) {
+        if (cur.endIndex > cur.startIndex && !isStandalonePunctuationToken(cur.isNamed, cur.text)) {
           candidates.push({ start: cur.startIndex, end: cur.endIndex })
           const first = cur.firstChild
           const last = cur.lastChild
@@ -686,7 +688,7 @@ export class TreeSitterAnalyzer implements LanguageAnalyzer {
 
     const bounds = computeLineBounds(this.source)
     const { line } = lineAndColumn(ordered.start, this.source)
-    if (bounds[line]) {
+    if (bounds[line] && !doesLineCrossAnyScope(bounds[line], candidates)) {
       candidates.push(bounds[line])
     }
     if (this.source.length > 0) {
