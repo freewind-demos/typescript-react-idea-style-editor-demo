@@ -49,3 +49,10 @@ pnpm run dev
    - `src/components/IdeaEditor.tsx`：纯 React 多图层渲染、鼠标点选/拖选/Alt+点击增删光标与输入法组合态处理。
    - `src/keymap/keymapModels.ts` 与 `src/keymap/keymapStore.ts`：基于 `KeyboardEvent.code` 的跨平台键位映射、冲突检测与 `localStorage` 持久化。
    - `src/App.tsx`：协调编辑器状态、撤销/重做栈、内嵌查找替换栏、快捷键录制弹窗与全局按键分发。
+
+4. **性能特点与大文件优化方向**
+   - 当前设计以几百行以内代码即时响应与结构简洁为主：`Canvas 2D measureText` 不触发 DOM 回流，单行光标定位二分查找仅需数次测量；但文本变更时 `maxLineWidth` 会全量扫描行宽、DOM 未启用虚拟滚动，且 `TsAstEngine` 会全量重析。
+   - 若需扩展至数千行以上大文件，可按以下方向优化：
+     - **纯 ASCII 快路径与字符宽度缓存**：由于样式已禁用连字（`font-variant-ligatures: none`），等宽字体下所有 ASCII 字符宽度相同，纯 ASCII 行可用 `col * asciiWidth` 在 O(1) 内算出偏移；含中文等非 ASCII 字符时可缓存单字符宽度避免重复整形。
+     - **行级增量测量与虚拟滚动**：仅对内容变更的行重算宽度更新滚动区域，并只渲染可视窗口及其上下缓冲区内的代码行。
+     - **增量词法/语法更新**：对多行文档改为按变更行范围局部增量更新 AST 与高亮区间。
