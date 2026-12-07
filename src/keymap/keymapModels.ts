@@ -27,10 +27,12 @@ export const EDITOR_COMMANDS: EditorCommandMeta[] = [
   { id: 'moveLineUp', group: '行编辑', title: '向上移动行' },
   { id: 'moveLineDown', group: '行编辑', title: '向下移动行' },
 
+  // 通用按键（渲染在右侧边栏最顶部）
+  { id: 'collapseToSingleCursor', group: '通用按键', title: '取消选区/多光标' },
+
   // 多光标
   { id: 'cloneCaretBelow', group: '多光标', title: '向下增/收列光标' },
   { id: 'cloneCaretAbove', group: '多光标', title: '向上增/收列光标' },
-  { id: 'collapseToSingleCursor', group: '多光标', title: '收起多光标' },
 
   // AST 与括号
   { id: 'expandSelection', group: 'AST 与括号', title: 'AST 扩大选区' },

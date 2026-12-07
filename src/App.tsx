@@ -341,6 +341,10 @@ export const App: React.FC = () => {
           columnCaretAnchorRef.current = null
           selectionHistoryRef.current = []
           setSelections([collapsed(primarySelection.active)])
+          if (isSearchBarVisible) {
+            setIsSearchBarVisible(false)
+            setActiveSearchIndex(null)
+          }
           if (fromSidebar) focusEditor()
           return
         case 'expandSelection': {
@@ -546,13 +550,20 @@ export const App: React.FC = () => {
         return
       }
 
-      // 4. 编辑与导航命令仅在编辑器聚焦时触发
-      if (!isEditorFocused) {
+      // 4. 总取消键在搜索栏打开、存在选区或存在多光标时均触发，并清理回单个折叠光标
+      if (matched.commandId === 'collapseToSingleCursor') {
+        const hasSelection = normSelections.some((sel) => sel.anchor !== sel.active)
+        if (!isSearchBarVisible && !hasSelection && normSelections.length <= 1) {
+          return
+        }
+        event.preventDefault()
+        event.stopPropagation()
+        executeCommand(matched.commandId)
         return
       }
 
-      // 只有 1 个光标时放行 Escape
-      if (matched.commandId === 'collapseToSingleCursor' && normSelections.length <= 1) {
+      // 5. 其余编辑与导航命令仅在编辑器聚焦时触发
+      if (!isEditorFocused) {
         return
       }
 
@@ -569,7 +580,7 @@ export const App: React.FC = () => {
     handleCloseSearchBar,
     isEditorFocused,
     isSearchBarVisible,
-    normSelections.length,
+    normSelections,
     recordingCommand,
     selectionModifier,
   ])
@@ -657,6 +668,71 @@ export const App: React.FC = () => {
     },
     [commitEdit, normSelections, text],
   )
+
+  // 渲染右侧边栏单条命令及其就地可录制快捷键徽章
+  const renderSidebarCommandRow = (cmd: (typeof EDITOR_COMMANDS)[number]) => {
+    const binding = bindings[cmd.id]
+    const isRecording = recordingCommand === cmd.id
+    const conflicts = findConflictingCommands(bindings, cmd.id)
+    const conflictNames = conflicts.map((id) => COMMAND_META_MAP[id].title).join('、')
+
+    return (
+      <div key={cmd.id} className={`idea-sidebar-row ${isRecording ? 'is-recording' : ''}`}>
+        <button
+          type="button"
+          className="idea-sidebar-action"
+          onClick={() => executeCommand(cmd.id, true)}
+        >
+          <span className="idea-sidebar-item-title">{cmd.title}</span>
+        </button>
+
+        {conflicts.length > 0 && (
+          <span className="idea-conflict-icon" title={`与 ${conflictNames} 冲突`}>
+            ⚠
+          </span>
+        )}
+
+        {isRecording ? (
+          <div className="idea-sidebar-record-group">
+            <button
+              type="button"
+              className="idea-sidebar-shortcut is-recording"
+              title="按新组合键，或点击取消"
+              onClick={() => setRecordingCommand(null)}
+            >
+              请按键...
+            </button>
+            <button
+              type="button"
+              className="idea-sidebar-clear"
+              title="清除快捷键"
+              onClick={() => {
+                setRecordingCommand(null)
+                setKeymapConfig((prev) => {
+                  const nextBindings = { ...prev.bindings }
+                  delete nextBindings[cmd.id]
+                  const next: KeymapConfig = { ...prev, bindings: nextBindings }
+                  saveKeymapConfig(next)
+                  return next
+                })
+              }}
+            >
+              ✕
+            </button>
+          </div>
+        ) : (
+          <button
+            type="button"
+            className={`idea-sidebar-shortcut ${!binding ? 'is-empty' : ''}`}
+            title={binding ? '点击修改快捷键' : '点击录制快捷键'}
+            onClick={() => setRecordingCommand(cmd.id)}
+          >
+            {binding ? formatKeyBinding(binding) : '-'}
+          </button>
+        )}
+      </div>
+    )
+  }
 
   return (
     <div className="idea-app-shell">
@@ -746,7 +822,7 @@ export const App: React.FC = () => {
         {/* 右侧紧凑命令与快捷键设置面板：左点执行命令，右点按键徽章就地录制 */}
         <aside className="idea-quick-sidebar">
           <div className="idea-sidebar-header">
-            <span className="idea-sidebar-group-title">通用修饰键</span>
+            <span className="idea-sidebar-group-title">通用控制</span>
             <div className="idea-sidebar-header-actions">
               <button
                 type="button"
@@ -805,74 +881,14 @@ export const App: React.FC = () => {
             </select>
           </div>
 
+          {renderSidebarCommandRow(COMMAND_META_MAP.collapseToSingleCursor)}
+
           {COMMAND_GROUPS.map((group) => {
             const cmds = EDITOR_COMMANDS.filter((c) => c.group === group)
             return (
               <div key={group} className="idea-sidebar-group">
                 <div className="idea-sidebar-group-title">{group}</div>
-                {cmds.map((cmd) => {
-                  const binding = bindings[cmd.id]
-                  const isRecording = recordingCommand === cmd.id
-                  const conflicts = findConflictingCommands(bindings, cmd.id)
-                  const conflictNames = conflicts.map((id) => COMMAND_META_MAP[id].title).join('、')
-
-                  return (
-                    <div key={cmd.id} className={`idea-sidebar-row ${isRecording ? 'is-recording' : ''}`}>
-                      <button
-                        type="button"
-                        className="idea-sidebar-action"
-                        onClick={() => executeCommand(cmd.id, true)}
-                      >
-                        <span className="idea-sidebar-item-title">{cmd.title}</span>
-                      </button>
-
-                      {conflicts.length > 0 && (
-                        <span className="idea-conflict-icon" title={`与 ${conflictNames} 冲突`}>
-                          ⚠
-                        </span>
-                      )}
-
-                      {isRecording ? (
-                        <div className="idea-sidebar-record-group">
-                          <button
-                            type="button"
-                            className="idea-sidebar-shortcut is-recording"
-                            title="按新组合键，或点击取消"
-                            onClick={() => setRecordingCommand(null)}
-                          >
-                            请按键...
-                          </button>
-                          <button
-                            type="button"
-                            className="idea-sidebar-clear"
-                            title="清除快捷键"
-                            onClick={() => {
-                              setRecordingCommand(null)
-                              setKeymapConfig((prev) => {
-                                const nextBindings = { ...prev.bindings }
-                                delete nextBindings[cmd.id]
-                                const next: KeymapConfig = { ...prev, bindings: nextBindings }
-                                saveKeymapConfig(next)
-                                return next
-                              })
-                            }}
-                          >
-                            ✕
-                          </button>
-                        </div>
-                      ) : (
-                        <button
-                          type="button"
-                          className={`idea-sidebar-shortcut ${!binding ? 'is-empty' : ''}`}
-                          title={binding ? '点击修改快捷键' : '点击录制快捷键'}
-                          onClick={() => setRecordingCommand(cmd.id)}
-                        >
-                          {binding ? formatKeyBinding(binding) : '-'}
-                        </button>
-                      )}
-                    </div>
-                  )
-                })}
+                {cmds.map((cmd) => renderSidebarCommandRow(cmd))}
               </div>
             )
           })}

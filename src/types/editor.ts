@@ -72,15 +72,16 @@ export interface BracketMatchInfo {
   targetLocation: number
 }
 
-// 命令分组名称（用于右侧速览栏与快捷键设置面板分类）
+// 命令分组名称（用于右侧边栏分类展示）
 export type EditorCommandGroup =
+  | '通用按键'
   | '光标与词导航'
   | '行编辑'
   | '多光标'
   | 'AST 与括号'
   | '查找与替换'
 
-// 固定顺序的命令分组列表
+// 固定顺序的命令分组列表（通用按键单独渲染在顶部设置区）
 export const COMMAND_GROUPS: EditorCommandGroup[] = [
   '光标与词导航',
   '行编辑',
