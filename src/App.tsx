@@ -2,12 +2,14 @@
 // 应用主协调器：串联纯 React 编辑器、AST 引擎、可逆多光标、Undo/Redo、查找替换条与全局物理键码拦截
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { GotoLineBar } from './components/GotoLineBar'
 import { IdeaEditor } from './components/IdeaEditor'
 import { SearchBar } from './components/SearchBar'
 import { DEFAULT_EDITOR_FONT_SPEC } from './editor/textMeasure'
 import { formatTypeScriptCode } from './engine/codeFormatter'
 import {
   collapsed,
+  computeLineBounds,
   deleteBackward,
   deleteForward,
   deleteLines,
@@ -29,6 +31,7 @@ import {
   moveWordRight,
   normalizeSelections,
   occurrenceRanges,
+  offsetAt,
   replaceSelections,
   searchRanges,
   selectAllOccurrences,
@@ -119,6 +122,10 @@ export const App: React.FC = () => {
   const [replaceQuery, setReplaceQuery] = useState<string>('')
   const [activeSearchIndex, setActiveSearchIndex] = useState<number | null>(null)
   const [searchFocusTick, setSearchFocusTick] = useState<number>(0)
+
+  // 跳转到指定行输入条状态
+  const [isGotoLineVisible, setIsGotoLineVisible] = useState<boolean>(false)
+  const [gotoLineFocusTick, setGotoLineFocusTick] = useState<number>(0)
 
   // 快捷键与跳转选中修饰键配置状态（直接在右侧边栏内就地录制与修改）
   const [keymapConfig, setKeymapConfig] = useState<KeymapConfig>(() => loadKeymapConfig())
@@ -318,7 +325,36 @@ export const App: React.FC = () => {
     focusEditor()
   }, [focusEditor])
 
-  // 统一执行全部 24 个 IDEA 风格编辑器命令（支持光标跳转命令同时延伸选区）
+  // 总行数（用于跳转行输入条上限提示）
+  const totalLines = useMemo(() => computeLineBounds(text).length, [text])
+
+  // 打开跳转到指定行输入条
+  const openGotoLineBar = useCallback(() => {
+    setIsSearchBarVisible(false)
+    setActiveSearchIndex(null)
+    setIsGotoLineVisible(true)
+    setGotoLineFocusTick((t) => t + 1)
+  }, [])
+
+  // 执行跳转到指定 1-based 行:列
+  const handleJumpToLine = useCallback(
+    (line: number, column: number) => {
+      resetTransientStacks()
+      const targetOffset = offsetAt(line - 1, column - 1, text)
+      setSelections([collapsed(targetOffset)])
+      setIsGotoLineVisible(false)
+      setLastActionTitle(`跳转到第 ${Math.min(line, totalLines)} 行`)
+      focusEditor()
+    },
+    [focusEditor, resetTransientStacks, text, totalLines],
+  )
+
+  const handleCloseGotoLine = useCallback(() => {
+    setIsGotoLineVisible(false)
+    focusEditor()
+  }, [focusEditor])
+
+  // 统一执行全部 IDEA 风格编辑器命令（支持光标跳转命令同时延伸选区）
   const executeCommand = useCallback(
     (commandId: EditorCommandId, fromSidebar = false, extendSelection = false) => {
       const baseTitle = COMMAND_META_MAP[commandId].title
@@ -326,10 +362,15 @@ export const App: React.FC = () => {
 
       switch (commandId) {
         case 'openFind':
+          setIsGotoLineVisible(false)
           openSearchBar(false)
           return
         case 'openReplace':
+          setIsGotoLineVisible(false)
           openSearchBar(true)
+          return
+        case 'gotoLine':
+          openGotoLineBar()
           return
         case 'cloneCaretBelow': {
           resetTransientStacks('column')
@@ -398,6 +439,9 @@ export const App: React.FC = () => {
           if (isSearchBarVisible) {
             setIsSearchBarVisible(false)
             setActiveSearchIndex(null)
+          }
+          if (isGotoLineVisible) {
+            setIsGotoLineVisible(false)
           }
           if (fromSidebar) focusEditor()
           return
@@ -548,7 +592,19 @@ export const App: React.FC = () => {
         }
       }
     },
-    [astEngine, commitEdit, focusEditor, normSelections, openSearchBar, primarySelection, text],
+    [
+      astEngine,
+      commitEdit,
+      focusEditor,
+      isGotoLineVisible,
+      isSearchBarVisible,
+      normSelections,
+      openGotoLineBar,
+      openSearchBar,
+      primarySelection,
+      resetTransientStacks,
+      text,
+    ],
   )
 
   // 重置示例代码与全部编辑器状态
@@ -591,9 +647,9 @@ export const App: React.FC = () => {
         return
       }
 
-      // 2. 搜索栏打开时按 Escape 直接关闭搜索栏
+      // 2. 搜索栏或跳转行输入条打开时按 Escape 直接关闭
       if (
-        isSearchBarVisible &&
+        (isSearchBarVisible || isGotoLineVisible) &&
         event.code === 'Escape' &&
         !event.ctrlKey &&
         !event.altKey &&
@@ -601,7 +657,8 @@ export const App: React.FC = () => {
         !event.metaKey
       ) {
         event.preventDefault()
-        handleCloseSearchBar()
+        if (isSearchBarVisible) handleCloseSearchBar()
+        if (isGotoLineVisible) handleCloseGotoLine()
         return
       }
 
@@ -610,18 +667,22 @@ export const App: React.FC = () => {
         return
       }
 
-      // 3. 查找与替换命令在任意焦点下均可触发
-      if (matched.commandId === 'openFind' || matched.commandId === 'openReplace') {
+      // 3. 面板级命令（查找、替换、跳转到行）在任意焦点下均可触发
+      if (
+        matched.commandId === 'openFind' ||
+        matched.commandId === 'openReplace' ||
+        matched.commandId === 'gotoLine'
+      ) {
         event.preventDefault()
         event.stopPropagation()
         executeCommand(matched.commandId)
         return
       }
 
-      // 4. 总取消键在搜索栏打开、存在选区或存在多光标时均触发，并清理回单个折叠光标
+      // 4. 总取消键在搜索栏/跳转条打开、存在选区或存在多光标时均触发，并清理回单个折叠光标
       if (matched.commandId === 'collapseToSingleCursor') {
         const hasSelection = normSelections.some((sel) => sel.anchor !== sel.active)
-        if (!isSearchBarVisible && !hasSelection && normSelections.length <= 1) {
+        if (!isSearchBarVisible && !isGotoLineVisible && !hasSelection && normSelections.length <= 1) {
           return
         }
         event.preventDefault()
@@ -645,8 +706,10 @@ export const App: React.FC = () => {
   }, [
     bindings,
     executeCommand,
+    handleCloseGotoLine,
     handleCloseSearchBar,
     isEditorFocused,
+    isGotoLineVisible,
     isSearchBarVisible,
     normSelections,
     recordingCommand,
@@ -831,6 +894,18 @@ export const App: React.FC = () => {
           重置
         </button>
       </header>
+
+      {/* 内嵌跳转到指定行输入条 */}
+      {isGotoLineVisible && (
+        <GotoLineBar
+          currentLine={primaryLC.line + 1}
+          currentColumn={primaryLC.column + 1}
+          totalLines={totalLines}
+          focusTick={gotoLineFocusTick}
+          onJump={handleJumpToLine}
+          onClose={handleCloseGotoLine}
+        />
+      )}
 
       {/* 内嵌查找与替换条 */}
       {isSearchBarVisible && (

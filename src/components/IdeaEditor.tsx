@@ -176,10 +176,13 @@ export const IdeaEditor: React.FC<IdeaEditorProps> = ({
     }
   }, [onFontSpecResolved])
 
-  // 外部请求恢复焦点（如关闭搜索栏、点击右侧速览命令后）
+  // 外部请求恢复焦点（延后到下一帧，防止按钮或输入框的 Enter 按键事件串入隐藏 textarea）
   useEffect(() => {
     if (focusRequestTick > 0) {
-      textareaRef.current?.focus({ preventScroll: true })
+      const rafId = window.requestAnimationFrame(() => {
+        textareaRef.current?.focus({ preventScroll: true })
+      })
+      return () => window.cancelAnimationFrame(rafId)
     }
   }, [focusRequestTick])
 

@@ -98,6 +98,7 @@ export type EditorCommandId =
   | 'moveToFileEnd'
   | 'moveWordLeft'
   | 'moveWordRight'
+  | 'gotoLine'
   | 'deleteLine'
   | 'duplicateLine'
   | 'splitLine'

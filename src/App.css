@@ -194,6 +194,15 @@ body,
   border-color: var(--accent);
 }
 
+.idea-input-sm {
+  width: 170px;
+}
+
+.idea-goto-label {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
 .idea-select {
   border: 1px solid var(--border-color);
   background: var(--bg-surface);
