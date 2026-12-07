@@ -11,8 +11,8 @@ import {
   matchesKeyBinding,
 } from './keymapModels'
 
-// localStorage 持久化存储键名
-const STORAGE_KEY = 'com.freewind.typescriptReactIdeaStyleEditorDemo.keymap.v1'
+// localStorage 持久化存储键名（随默认键位表升级版本号）
+const STORAGE_KEY = 'com.freewind.typescriptReactIdeaStyleEditorDemo.keymap.v2'
 
 // 快捷键字典类型（未绑定的命令在字典中为 undefined）
 export type KeymapMap = Partial<Record<EditorCommandId, KeyBinding>>
