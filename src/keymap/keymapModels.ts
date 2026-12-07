@@ -26,6 +26,8 @@ export const EDITOR_COMMANDS: EditorCommandMeta[] = [
   { id: 'insertLineAbove', group: '行编辑', title: '上方插入新行' },
   { id: 'moveLineUp', group: '行编辑', title: '向上移动行' },
   { id: 'moveLineDown', group: '行编辑', title: '向下移动行' },
+  { id: 'toggleLineComment', group: '行编辑', title: '注释/取消注释' },
+  { id: 'formatCode', group: '行编辑', title: '格式化代码' },
 
   // 通用按键（渲染在右侧边栏最顶部）
   { id: 'collapseToSingleCursor', group: '通用按键', title: '取消选区/多光标' },
@@ -33,6 +35,9 @@ export const EDITOR_COMMANDS: EditorCommandMeta[] = [
   // 多光标
   { id: 'cloneCaretBelow', group: '多光标', title: '向下增/收列光标' },
   { id: 'cloneCaretAbove', group: '多光标', title: '向上增/收列光标' },
+  { id: 'selectNextOccurrence', group: '多光标', title: '选中下一个匹配' },
+  { id: 'unselectOccurrence', group: '多光标', title: '回退上一个匹配' },
+  { id: 'selectAllOccurrences', group: '多光标', title: '选中全部匹配' },
 
   // AST 与括号
   { id: 'expandSelection', group: 'AST 与括号', title: 'AST 扩大选区' },
@@ -263,8 +268,13 @@ export function createDefaultBindings(): Partial<Record<EditorCommandId, KeyBind
       insertLineAbove: kb('Enter', ['shift', 'meta']),
       moveLineUp: kb('ArrowUp', ['alt']),
       moveLineDown: kb('ArrowDown', ['alt']),
+      toggleLineComment: kb('Slash', ['meta']),
+      formatCode: kb('KeyL', ['alt', 'meta']),
       cloneCaretBelow: kb('ArrowDown', ['ctrl', 'shift']),
       cloneCaretAbove: kb('ArrowUp', ['ctrl', 'shift']),
+      selectNextOccurrence: kb('KeyG', ['ctrl']),
+      unselectOccurrence: kb('KeyG', ['ctrl', 'shift']),
+      selectAllOccurrences: kb('KeyG', ['ctrl', 'meta']),
       collapseToSingleCursor: kb('Escape', []),
       expandSelection: kb('KeyE', ['meta']),
       shrinkSelection: kb('KeyE', ['shift', 'meta']),
@@ -291,8 +301,13 @@ export function createDefaultBindings(): Partial<Record<EditorCommandId, KeyBind
     insertLineAbove: kb('Enter', ['ctrl', 'alt']),
     moveLineUp: kb('ArrowUp', ['alt', 'shift']),
     moveLineDown: kb('ArrowDown', ['alt', 'shift']),
+    toggleLineComment: kb('Slash', ['ctrl']),
+    formatCode: kb('KeyL', ['ctrl', 'alt']),
     cloneCaretBelow: kb('ArrowDown', ['ctrl', 'alt']),
     cloneCaretAbove: kb('ArrowUp', ['ctrl', 'alt']),
+    selectNextOccurrence: kb('KeyG', ['ctrl']),
+    unselectOccurrence: kb('KeyG', ['ctrl', 'shift']),
+    selectAllOccurrences: kb('KeyG', ['ctrl', 'alt']),
     collapseToSingleCursor: kb('Escape', []),
     expandSelection: kb('KeyW', ['ctrl']),
     shrinkSelection: kb('KeyW', ['ctrl', 'shift']),

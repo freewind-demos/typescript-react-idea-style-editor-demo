@@ -5,6 +5,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { IdeaEditor } from './components/IdeaEditor'
 import { SearchBar } from './components/SearchBar'
 import { DEFAULT_EDITOR_FONT_SPEC } from './editor/textMeasure'
+import { formatTypeScriptCode } from './engine/codeFormatter'
 import {
   collapsed,
   deleteBackward,
@@ -30,7 +31,10 @@ import {
   occurrenceRanges,
   replaceSelections,
   searchRanges,
+  selectAllOccurrences,
+  selectNextOccurrence,
   splitLines,
+  toggleLineComments,
   toOrderedRange,
   updateColumnCarets,
 } from './engine/textEditingEngine'
@@ -70,7 +74,6 @@ const SELECTION_MODIFIER_OPTIONS: KeyModifier[] = ['shift', 'ctrl', 'alt', 'meta
 // 下拉可选的“取消选区/多光标”全局取消键预设（默认 Esc）
 const CANCEL_KEY_PRESETS: { id: string; binding: KeyBinding }[] = [
   { id: 'escape', binding: { code: 'Escape', keyLabel: '⎋', modifiers: [] } },
-  { id: 'ctrl_g', binding: { code: 'KeyG', keyLabel: 'G', modifiers: ['ctrl'] } },
   { id: 'ctrl_escape', binding: { code: 'Escape', keyLabel: '⎋', modifiers: ['ctrl'] } },
   { id: 'alt_escape', binding: { code: 'Escape', keyLabel: '⎋', modifiers: ['alt'] } },
   { id: 'shift_escape', binding: { code: 'Escape', keyLabel: '⎋', modifiers: ['shift'] } },
@@ -87,18 +90,20 @@ export const App: React.FC = () => {
   const redoStackRef = useRef<EditorSnapshot[]>([])
   const lastTypingTimeRef = useRef<number>(0)
 
-  // IDEA 特色状态：可逆列扩展锚点、AST 缩小选区历史栈、内收括号历史栈与运行时字体描述符
+  // IDEA 特色状态：可逆列扩展锚点、AST 缩小选区历史栈、内收括号历史栈、多光标匹配历史栈与运行时字体描述符
   const columnCaretAnchorRef = useRef<ColumnCaretAnchor | null>(null)
   const selectionHistoryRef = useRef<SelectionRange[]>([])
   const bracketHistoryRef = useRef<SelectionRange[]>([])
+  const occurrenceHistoryRef = useRef<SelectionRange[][]>([])
   const fontSpecRef = useRef<string>(DEFAULT_EDITOR_FONT_SPEC)
 
   // 清理临时可逆导航状态（按需保留指定栈）
   const resetTransientStacks = useCallback(
-    (keep: 'column' | 'selection' | 'bracket' | 'none' = 'none') => {
+    (keep: 'column' | 'selection' | 'bracket' | 'occurrence' | 'none' = 'none') => {
       if (keep !== 'column') columnCaretAnchorRef.current = null
       if (keep !== 'selection') selectionHistoryRef.current = []
       if (keep !== 'bracket') bracketHistoryRef.current = []
+      if (keep !== 'occurrence') occurrenceHistoryRef.current = []
     },
     [],
   )
@@ -354,6 +359,39 @@ export const App: React.FC = () => {
           if (fromSidebar) focusEditor()
           return
         }
+        case 'selectNextOccurrence': {
+          resetTransientStacks('occurrence')
+          const next = selectNextOccurrence(text, normSelections)
+          const changed =
+            next.length !== normSelections.length ||
+            next.some(
+              (s, i) => s.anchor !== normSelections[i]?.anchor || s.active !== normSelections[i]?.active,
+            )
+          if (changed) {
+            occurrenceHistoryRef.current.push(normSelections)
+            setSelections(next)
+          }
+          if (fromSidebar) focusEditor()
+          return
+        }
+        case 'unselectOccurrence': {
+          resetTransientStacks('occurrence')
+          const prev = occurrenceHistoryRef.current.pop()
+          if (prev) {
+            setSelections(prev)
+          } else if (normSelections.length > 1) {
+            setSelections(normSelections.slice(0, -1))
+          } else if (primarySelection.anchor !== primarySelection.active) {
+            setSelections([collapsed(primarySelection.active)])
+          }
+          if (fromSidebar) focusEditor()
+          return
+        }
+        case 'selectAllOccurrences':
+          resetTransientStacks()
+          setSelections(selectAllOccurrences(text, normSelections))
+          if (fromSidebar) focusEditor()
+          return
         case 'collapseToSingleCursor':
           resetTransientStacks()
           setSelections([collapsed(primarySelection.active)])
@@ -492,6 +530,18 @@ export const App: React.FC = () => {
         }
         case 'moveLineDown': {
           const res = moveLines('down', text, normSelections)
+          commitEdit(res.text, res.selections)
+          if (fromSidebar) focusEditor()
+          return
+        }
+        case 'toggleLineComment': {
+          const res = toggleLineComments(text, normSelections)
+          commitEdit(res.text, res.selections)
+          if (fromSidebar) focusEditor()
+          return
+        }
+        case 'formatCode': {
+          const res = formatTypeScriptCode(text, normSelections)
           commitEdit(res.text, res.selections)
           if (fromSidebar) focusEditor()
           return

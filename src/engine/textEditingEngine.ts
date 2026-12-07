@@ -794,3 +794,134 @@ export function searchRanges(query: string, text: string): TextRange[] {
 
   return results
 }
+
+// 切换行注释（// ）：若选中范围内的非空行全部已注释则取消注释，否则统一在最小共同缩进处添加注释
+export function toggleLineComments(text: string, selections: SelectionRange[]): TextEditResult {
+  const lines = text.split('\n')
+  const norm = normalizeSelections(selections, text.length)
+  const targetLines = uniqueSelectedLines(text, norm)
+  const nonEmptyLines = targetLines.filter((idx) => lines[idx].trim().length > 0)
+  const checkLines = nonEmptyLines.length > 0 ? nonEmptyLines : targetLines
+
+  const allCommented = checkLines.every((idx) => lines[idx].trimStart().startsWith('//'))
+  const lineAdjustments = new Map<number, { colThreshold: number; delta: number }>()
+
+  if (allCommented) {
+    for (const idx of checkLines) {
+      const line = lines[idx]
+      const indentLen = line.length - line.trimStart().length
+      const hasSpaceAfter = line.slice(indentLen).startsWith('// ')
+      const removeLen = hasSpaceAfter ? 3 : 2
+      lines[idx] = line.slice(0, indentLen) + line.slice(indentLen + removeLen)
+      lineAdjustments.set(idx, { colThreshold: indentLen, delta: -removeLen })
+    }
+  } else {
+    let minIndent = Infinity
+    for (const idx of checkLines) {
+      const indentLen = lines[idx].length - lines[idx].trimStart().length
+      if (indentLen < minIndent) minIndent = indentLen
+    }
+    if (!Number.isFinite(minIndent)) minIndent = 0
+
+    for (const idx of targetLines) {
+      const line = lines[idx]
+      const pad = line.length < minIndent ? ' '.repeat(minIndent - line.length) : ''
+      const insertAt = Math.min(minIndent, line.length)
+      lines[idx] = line.slice(0, insertAt) + pad + '// ' + line.slice(insertAt)
+      lineAdjustments.set(idx, { colThreshold: minIndent, delta: pad.length + 3 })
+    }
+  }
+
+  const newText = lines.join('\n')
+  const adjustOffset = (offset: number): number => {
+    const lc = lineAndColumn(offset, text)
+    const adj = lineAdjustments.get(lc.line)
+    if (!adj) return offsetAt(lc.line, lc.column, newText)
+    const nextCol =
+      adj.delta > 0
+        ? lc.column >= adj.colThreshold
+          ? lc.column + adj.delta
+          : lc.column
+        : lc.column > adj.colThreshold
+          ? Math.max(adj.colThreshold, lc.column + adj.delta)
+          : lc.column
+    return offsetAt(lc.line, nextCol, newText)
+  }
+
+  const nextSelections = norm.map((sel) => ({
+    anchor: adjustOffset(sel.anchor),
+    active: adjustOffset(sel.active),
+  }))
+
+  return {
+    text: newText,
+    selections: normalizeSelections(nextSelections, newText.length),
+  }
+}
+
+// 多光标选中下一个相同匹配（无选区时先选中当前光标所在单词）
+export function selectNextOccurrence(text: string, selections: SelectionRange[]): SelectionRange[] {
+  const norm = normalizeSelections(selections, text.length)
+  const first = norm[0] ?? collapsed(0)
+  const firstOrdered = toOrderedRange(first, text.length)
+
+  // 若仅有单折叠光标，首次按下优先选中光标所在单词
+  if (norm.length === 1 && firstOrdered.start === firstOrdered.end) {
+    const word = wordRangeAt(firstOrdered.start, text)
+    return word ? [{ anchor: word.start, active: word.end }] : norm
+  }
+
+  // 取首个非空选区作为检索关键字
+  const seed = norm.find((sel) => sel.anchor !== sel.active)
+  if (!seed) return norm
+  const seedOrdered = toOrderedRange(seed, text.length)
+  const needle = text.slice(seedOrdered.start, seedOrdered.end)
+  if (!needle) return norm
+
+  const matches = searchRanges(needle, text)
+  if (matches.length === 0) return norm
+
+  const existingKeys = new Set(
+    norm.map((sel) => {
+      const r = toOrderedRange(sel, text.length)
+      return `${r.start}:${r.end}`
+    }),
+  )
+
+  const lastOrdered = toOrderedRange(norm[norm.length - 1], text.length)
+  const candidates = [
+    ...matches.filter((m) => m.start >= lastOrdered.end),
+    ...matches.filter((m) => m.start < lastOrdered.end),
+  ]
+
+  const nextMatch = candidates.find((m) => !existingKeys.has(`${m.start}:${m.end}`))
+  if (!nextMatch) return norm
+
+  return normalizeSelections([...norm, { anchor: nextMatch.start, active: nextMatch.end }], text.length)
+}
+
+// 多光标选中全文中与当前选区或单词相同的全部匹配项
+export function selectAllOccurrences(text: string, selections: SelectionRange[]): SelectionRange[] {
+  const norm = normalizeSelections(selections, text.length)
+  const primary = norm[0] ?? collapsed(0)
+  const ordered = toOrderedRange(primary, text.length)
+
+  let needle = ''
+  if (ordered.end > ordered.start) {
+    needle = text.slice(ordered.start, ordered.end)
+  } else {
+    const word = wordRangeAt(ordered.start, text)
+    if (word) {
+      needle = text.slice(word.start, word.end)
+    }
+  }
+
+  if (!needle) return norm
+  const matches = searchRanges(needle, text)
+  if (matches.length === 0) return norm
+
+  return normalizeSelections(
+    matches.map((m) => ({ anchor: m.start, active: m.end })),
+    text.length,
+  )
+}

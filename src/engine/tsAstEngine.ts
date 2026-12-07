@@ -11,7 +11,7 @@ import {
 import { clampOffset, toOrderedRange, wordRangeAt } from './textEditingEngine'
 
 // 词法单元类型
-type TokenKind =
+export type TokenKind =
   | 'comment'
   | 'string'
   | 'template_full'
@@ -27,7 +27,7 @@ type TokenKind =
   | 'operator'
 
 // 单个词法单元
-interface Token {
+export interface Token {
   kind: TokenKind
   start: number
   end: number
@@ -159,7 +159,7 @@ function isDigit(ch: string): boolean {
 }
 
 // 执行 TypeScript 词法分析（支持模板字符串 `${...}` 嵌套插值）
-function tokenize(text: string): LexResult {
+export function tokenize(text: string): LexResult {
   const tokens: Token[] = []
   const nonCodeRanges: TextRange[] = []
   // 栈记录模板插值花括号深度，> 0 表示当前处于 `${ ... }` 内部

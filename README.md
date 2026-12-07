@@ -4,7 +4,7 @@
 
 这个 Demo 用零第三方编辑器内核、零 UI 组件库的纯 **`React + TypeScript`** 技术栈，在浏览器中实现一套具备 IntelliJ IDEA 交互习惯的代码编辑器。
 
-包含行级编辑、可逆多光标列扩展、纯 TypeScript 词法与 AST 语法着色、AST 逐层扩缩选区、感知注释与字符串的括号跳转、选中文本全篇高亮、内嵌查找替换以及可录制快捷键面板。
+包含行级编辑、注释切换、代码格式化、可逆多光标列扩展、多光标匹配选择（下一个/回退/全部）、纯 TypeScript 词法与 AST 语法着色、AST 逐层扩缩选区、感知注释与字符串的括号跳转、选中文本全篇高亮、内嵌查找替换以及右侧就地快捷键设置。
 
 ## 快速开始
 
@@ -44,7 +44,8 @@ pnpm run dev
    - **右侧就地快捷键设置**：无需独立弹窗，直接在右侧边栏顶部提供“跳转时同时选中”控制符下拉选择（默认 `Shift`）与“取消选区/多光标”全局取消键下拉选择（默认 `⎋ Esc`），点击命令名可立即触发命令，点击各命令右侧按键徽章可就地录制或清除 `KeyboardEvent.code` 组合键，并支持冲突提示、清空全部与恢复默认。
 
 3. **关键代码解读**
-   - `src/engine/textEditingEngine.ts`：Smart Home、词边界导航、行编辑、多光标打字/粘贴与可逆列光标核心算法。
+   - `src/engine/textEditingEngine.ts`：Smart Home、词边界导航、行编辑、注释切换、多光标匹配选择（下一个/全部）与可逆列光标核心算法。
+   - `src/engine/codeFormatter.ts`：基于词法流的轻量 TypeScript 代码格式化（跳过注释与字符串内容，统一缩进、操作符空格与空行）。
    - `src/engine/tsAstEngine.ts`：TypeScript 词法分析、递归下降 AST 构造、`expandedRange` 扩选与感知非代码区间的括号配对。
    - `src/editor/textMeasure.ts`：基于 Canvas 2D 的中英文混排像素测量与行内高亮矩形计算。
    - `src/components/IdeaEditor.tsx`：纯 React 多图层渲染、鼠标点选/拖选/Alt+点击增删光标与输入法组合态处理。
