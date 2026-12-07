@@ -132,6 +132,72 @@ func main() {
 }
 `
 
+// Markdown 语法展示示例：涵盖各级标题、列表、待办、引用、行内修饰、链接图片、表格、围栏代码块与注释
+export const MARKDOWN_SAMPLE = `# IDEA 风格编辑器 Markdown 语法全览
+
+这份文档全面展示常见 **Markdown** 与 **GFM（GitHub Flavored Markdown）** 语法结构，
+同时可直接体验 \`⌘F12\` 大纲层级、\`⌃↑/⌃↓\` 标题跳转与 \`⌘E\` 章节级扩选。
+
+## 1. 行内文本样式与链接
+
+- **加粗重点**、*斜体强调*、***粗斜体组合*** 与 ~~已废弃写法~~
+- 行内代码片段：\`normalizeSelections(selections, text.length)\`
+- 普通链接：[Freewind Demos](https://github.com/freewind-demos) 与自动网址 https://example.com/docs
+- 图片引用语法：![编辑器结构预览](./assets/editor-preview.png)
+
+## 2. 列表、缩进与任务清单
+
+1. 光标导航与选区扩展
+   1. 按 \`⌘←\` 在缩进处触发 Smart Home
+   2. 按 \`⌘[\` / \`⌘]\` 在 \`[链接文本](地址)\` 与代码块括号间跳转
+2. 当前迭代任务清单
+   - [x] 支持 \`TypeScript\` / \`Python\` / \`Go\` 多语言大纲
+   - [x] 支持 \`⌘G\` 跳转到指定行与无搜索框大纲弹窗
+   - [ ] 持续补充实用交互与快捷键体验
+
+## 3. 引用块与分隔线
+
+> IDEA 风格的列光标扩展会记录起跳行、活动行与视觉像素 X 坐标，
+> 即使中英文宽度不一致，多行增减光标也能保持垂直对齐。
+>
+> > 嵌套引用：按 \`⌥↑\` / \`⌥↓\` 可直接整行或整段上下搬移。
+
+---
+
+## 4. 围栏代码块（语法高亮不参与标题大纲）
+
+\`\`\`ts
+// 代码块内部包含 # 号不应被误识别成 Markdown 大纲标题
+interface MarkdownPreviewConfig {
+  showLineNumbers: boolean
+  tabSize: number
+}
+
+const config: MarkdownPreviewConfig = { showLineNumbers: true, tabSize: 2 }
+\`\`\`
+
+\`\`\`bash
+# 启动本地开发服务
+pnpm install && pnpm run dev
+\`\`\`
+
+## 5. GFM 对比表格
+
+| 模式 | 大纲提取来源 | 行注释前缀 | AST 扩选最高层 |
+| :--- | :---: | :---: | ---: |
+| TypeScript | 接口 / 类 / 字段 / 方法 | \`//\` | 函数与类作用域 |
+| Markdown | \`#\` 多级章节标题 | \`//\` | 所属章节全文段 |
+| 纯文本 | 无程序符号（空大纲） | \`//\` | 自然段落与全文 |
+
+<!-- HTML 注释块：演示多行或单行注释内容高亮 -->
+
+### 6. 脚注与快捷键提示
+
+把光标停在本段任意位置连按 \`⌘E\`，会依次选中「单词 → 行 → 段落 → 所属章节 → 全文」[^1]。
+
+[^1]: 章节边界按同级或更高级别 \`#\` 标题自动划分。
+`
+
 // 纯文本示例：真正的纯文本内容（不含任何 Markdown 标记），用于体验行操作、多光标、Smart Home、段落扩选与查找替换
 export const PLAIN_TEXT_SAMPLE = `今天下午和产品、客户端同学一起过了一遍编辑器需求（记录时间：2026-12-07）。
 先说结论：普通文本场景下虽然没有编程语言的语法树，但行操作、多光标和括号配对依然很好用。
@@ -172,6 +238,11 @@ export const LANGUAGE_SAMPLES: Record<
     label: 'Go',
     fileName: 'task_formatter.go',
     sample: GO_CODE_SAMPLE,
+  },
+  markdown: {
+    label: 'Markdown',
+    fileName: 'guide.md',
+    sample: MARKDOWN_SAMPLE,
   },
   text: {
     label: '纯文本',

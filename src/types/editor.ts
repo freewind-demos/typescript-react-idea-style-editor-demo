@@ -91,7 +91,7 @@ export const COMMAND_GROUPS: EditorCommandGroup[] = [
 ]
 
 // 支持的编辑器语言模式
-export type LanguageMode = 'typescript' | 'python' | 'go' | 'text'
+export type LanguageMode = 'typescript' | 'python' | 'go' | 'markdown' | 'text'
 
 // 代码大纲符号类别
 export type OutlineItemKind =
