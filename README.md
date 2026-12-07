@@ -1,0 +1,50 @@
+# TypeScript React IDEA Style Editor Demo
+
+## 简介
+
+这个 Demo 用零第三方编辑器内核、零 UI 组件库的纯 **`React + TypeScript`** 技术栈，在浏览器中实现一套具备 IntelliJ IDEA 交互习惯的代码编辑器。
+
+包含行级编辑、可逆多光标列扩展、纯 TypeScript 词法与 AST 语法着色、AST 逐层扩缩选区、感知注释与字符串的括号跳转、选中文本全篇高亮、内嵌查找替换以及可录制快捷键面板。
+
+## 快速开始
+
+### 环境要求
+
+- Node.js 18+
+- pnpm
+
+### 运行
+
+```bash
+cd typescript-react-idea-style-editor-demo
+pnpm install
+pnpm run dev
+```
+
+执行后会自动在默认端口（`5173`）启动 Vite 开发服务器并打开浏览器页面。
+
+## 注意事项
+
+- 快捷键拦截直接匹配浏览器的物理键码 `KeyboardEvent.code` 与修饰键集合，避免 macOS 按住 `Option` 键导致字符变形（如 `⌥Y` 变成 `¥`）时的漏匹配问题。
+- 中文等输入法处于组合态（`event.isComposing` 或 `keyCode === 229`）时会自动放行，并在光标处实时显示组合预编辑文本，确保候选框与候选键不被劫持。
+- 浏览器原生保留快捷键（如部分浏览器下的 `⌘R`）若被系统优先拦截，可通过右侧速览栏直接点击触发，或在“快捷键设置”弹窗中录制任意自定义组合键并持久化到 `localStorage`。
+
+## 教程
+
+1. **关键概念与架构分工**
+   - **纯 React 自研编辑器表面（`IdeaEditor`）**：不使用 Monaco 或 CodeMirror，而是用等宽字体画布结合离屏 Canvas 2D `measureText` 精确测量中英文混排的像素坐标，叠加当前行、全篇同词匹配、查找命中、配对括号、选区与多光标闪烁层，并让隐藏 `<textarea>` 实时跟随主光标以准确承载中文输入法候选窗。
+   - **纯 TypeScript 词法与 AST 引擎（`TsAstEngine`）**：手写词法分析器（支持模板字符串 `${...}` 嵌套插值）与递归下降解析器，在每次键入后同步生成带 `parent` 指针的 AST，同时服务语法着色、状态栏节点展示、AST 扩缩选区以及跳过注释和字符串内容的括号匹配。
+   - **纯函数式文本变换引擎（`textEditingEngine`）**：无副作用计算多光标下的 Smart Home、词边界跳转、删行/复制行/拆行/合并行/上下移行、多光标输入退格换行以及 IDEA 可逆列扩展区间。
+
+2. **核心原理**
+   - **IDEA 风格可逆多光标**：在 `ColumnCaretAnchor` 中记录 `(anchorLine, headLine, column)`。从第 2 行往下增列光标到第 4 行后，再按“向上增/收列光标”时，不是在第 1 行新增光标，而是把 `headLine` 从 4 收回 3；直到发生普通点击、打字或常规移动时才清空锚点。
+   - **AST 扩大与缩小选区**：执行扩选时，先收集单词边界，再沿最深 AST 节点通过 `parent` 指针一路向上收集全部父节点范围（并对 `{...}`、`(...)`、`[...]`、引号串额外补充去掉定界符后的内部范围），挑选严格包含并大于当前选区的最小区间，同时把旧选区压栈；缩选时直接出栈回退。
+   - **可录制物理键码面板**：在全局 `keydown` 捕获阶段优先拦截按键，录制模式下忽略纯修饰键并写入 `KeyboardEvent.code` 与修饰键组合，支持修改、清除、同键位冲突提示以及一键恢复默认。
+
+3. **关键代码解读**
+   - `src/engine/textEditingEngine.ts`：Smart Home、词边界导航、行编辑、多光标打字/粘贴与可逆列光标核心算法。
+   - `src/engine/tsAstEngine.ts`：TypeScript 词法分析、递归下降 AST 构造、`expandedRange` 扩选与感知非代码区间的括号配对。
+   - `src/editor/textMeasure.ts`：基于 Canvas 2D 的中英文混排像素测量与行内高亮矩形计算。
+   - `src/components/IdeaEditor.tsx`：纯 React 多图层渲染、鼠标点选/拖选/Alt+点击增删光标与输入法组合态处理。
+   - `src/keymap/keymapModels.ts` 与 `src/keymap/keymapStore.ts`：基于 `KeyboardEvent.code` 的跨平台键位映射、冲突检测与 `localStorage` 持久化。
+   - `src/App.tsx`：协调编辑器状态、撤销/重做栈、内嵌查找替换栏、快捷键录制弹窗与全局按键分发。

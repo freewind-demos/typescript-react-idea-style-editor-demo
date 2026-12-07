@@ -1,0 +1,148 @@
+// src/types/editor.ts
+// 定义编辑器选区、可逆列光标、语法高亮、括号匹配、命令清单与快捷键核心数据结构
+
+// 闭开区间文本范围（使用 JS 字符串 UTF-16 下标：start <= end）
+export interface TextRange {
+  // 起始字符偏移（含）
+  start: number
+  // 结束字符偏移（不含）
+  end: number
+}
+
+// 带方向的选区（anchor 为锚点，active 为活动光标端，支持 Shift 反向选区）
+export interface SelectionRange {
+  // 选区起始固定端偏移
+  anchor: number
+  // 当前光标活动端偏移
+  active: number
+}
+
+// 垂直扩展或移动方向
+export type CaretDirection = 'up' | 'down'
+
+// 水平移动方向
+export type HorizontalDirection = 'left' | 'right'
+
+// IDEA 风格可逆列光标状态：记录锚点行、当前头行与目标列号
+export interface ColumnCaretAnchor {
+  // 最初发起列扩展的行号（0-based）
+  anchorLine: number
+  // 当前扩展或回缩到的活动行号（0-based）
+  headLine: number
+  // 发起扩展时锁定的列号（0-based）
+  column: number
+}
+
+// 单次文本编辑操作的返回结果
+export interface TextEditResult {
+  // 编辑后的完整源码文本
+  text: string
+  // 编辑后所有光标的新选区列表
+  selections: SelectionRange[]
+}
+
+// 语法高亮着色类别
+export type SyntaxTokenCategory =
+  | 'comment'
+  | 'string'
+  | 'keyword'
+  | 'type'
+  | 'function'
+  | 'number'
+  | 'property'
+  | 'operator'
+
+// 单条语法高亮片段
+export interface HighlightSpan {
+  // 起始偏移（含）
+  start: number
+  // 结束偏移（不含）
+  end: number
+  // 着色类别
+  category: SyntaxTokenCategory
+}
+
+// 括号配对信息：包含左括号位置、右括号位置以及本次跳转目标位置
+export interface BracketMatchInfo {
+  // 左括号在全文中的偏移
+  openLocation: number
+  // 右括号在全文中的偏移
+  closeLocation: number
+  // 执行“跳到匹配括号”时光标应落到的偏移
+  targetLocation: number
+}
+
+// 命令分组名称（用于右侧速览栏与快捷键设置面板分类）
+export type EditorCommandGroup =
+  | '光标与词导航'
+  | '行编辑'
+  | '多光标'
+  | 'AST 与括号'
+  | '查找与设置'
+
+// 固定顺序的命令分组列表
+export const COMMAND_GROUPS: EditorCommandGroup[] = [
+  '光标与词导航',
+  '行编辑',
+  '多光标',
+  'AST 与括号',
+  '查找与设置',
+]
+
+// 全部支持绑定与触发的编辑器命令枚举
+export type EditorCommandId =
+  | 'moveToLineStart'
+  | 'moveToLineEnd'
+  | 'moveToFileStart'
+  | 'moveToFileEnd'
+  | 'moveWordLeft'
+  | 'moveWordRight'
+  | 'deleteLine'
+  | 'duplicateLine'
+  | 'splitLine'
+  | 'joinLines'
+  | 'insertLineBelow'
+  | 'insertLineAbove'
+  | 'moveLineUp'
+  | 'moveLineDown'
+  | 'cloneCaretBelow'
+  | 'cloneCaretAbove'
+  | 'collapseToSingleCursor'
+  | 'expandSelection'
+  | 'shrinkSelection'
+  | 'jumpToEnclosingOpenBracket'
+  | 'jumpToMatchingBracket'
+  | 'openFind'
+  | 'openReplace'
+  | 'openKeymap'
+
+// 命令元信息：包含分组与界面展示名称
+export interface EditorCommandMeta {
+  // 唯一命令标识
+  id: EditorCommandId
+  // 所属分组
+  group: EditorCommandGroup
+  // 中文展示标题
+  title: string
+}
+
+// 标准修饰键标识（对应浏览器 KeyboardEvent 的四个修饰键位）
+export type KeyModifier = 'ctrl' | 'alt' | 'shift' | 'meta'
+
+// 单个物理按键绑定：使用 KeyboardEvent.code 避免 macOS Option 字符变形问题
+export interface KeyBinding {
+  // 物理按键编码（如 KeyD、ArrowUp、BracketLeft）
+  code: string
+  // 展示给用户的简短键名（如 D、↑、[、↩）
+  keyLabel: string
+  // 必须同时按下的修饰键集合
+  modifiers: KeyModifier[]
+}
+
+// 全局撤销/重做历史快照
+export interface EditorSnapshot {
+  // 快照时刻的源码文本
+  text: string
+  // 快照时刻的光标选区列表
+  selections: SelectionRange[]
+}

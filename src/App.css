@@ -1,0 +1,599 @@
+/* src/App.css */
+/* 极简 macOS / IDEA 风格界面样式，自动适配系统浅色与深色模式 */
+
+:root {
+  --bg-window: #f6f7f9;
+  --bg-surface: #ffffff;
+  --bg-muted: rgba(0, 0, 0, 0.05);
+  --bg-hover: rgba(0, 0, 0, 0.07);
+  --border-color: rgba(0, 0, 0, 0.12);
+  --text-primary: #1c1e21;
+  --text-secondary: #636870;
+  --accent: #0b66ff;
+  --accent-soft: rgba(11, 102, 255, 0.15);
+
+  /* 编辑器高亮层颜色 */
+  --active-line-bg: rgba(11, 102, 255, 0.055);
+  --selection-bg: rgba(11, 102, 255, 0.2);
+  --occurrence-bg: rgba(245, 196, 0, 0.25);
+  --search-bg: rgba(255, 149, 0, 0.26);
+  --search-active-bg: rgba(255, 130, 0, 0.56);
+  --bracket-bg: rgba(20, 184, 166, 0.28);
+  --bracket-border: rgba(13, 148, 136, 0.6);
+
+  /* 语法着色 */
+  --tok-comment: #7b828e;
+  --tok-string: #c93b3b;
+  --tok-keyword: #af1d6f;
+  --tok-type: #0d7d76;
+  --tok-function: #0958d9;
+  --tok-number: #c45d00;
+  --tok-property: #4a43b8;
+  --tok-operator: #545b64;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg-window: #1b1d22;
+    --bg-surface: #22252b;
+    --bg-muted: rgba(255, 255, 255, 0.07);
+    --bg-hover: rgba(255, 255, 255, 0.11);
+    --border-color: rgba(255, 255, 255, 0.12);
+    --text-primary: #e6e9ef;
+    --text-secondary: #9aa1ad;
+    --accent: #4c8dff;
+    --accent-soft: rgba(76, 141, 255, 0.2);
+
+    --active-line-bg: rgba(255, 255, 255, 0.045);
+    --selection-bg: rgba(76, 141, 255, 0.28);
+    --occurrence-bg: rgba(245, 196, 0, 0.2);
+    --search-bg: rgba(255, 159, 10, 0.25);
+    --search-active-bg: rgba(255, 159, 10, 0.52);
+    --bracket-bg: rgba(45, 212, 191, 0.22);
+    --bracket-border: rgba(45, 212, 191, 0.55);
+
+    --tok-comment: #7d8594;
+    --tok-string: #7ec699;
+    --tok-keyword: #f472b6;
+    --tok-type: #4fd1c5;
+    --tok-function: #7aa2f7;
+    --tok-number: #f59e0b;
+    --tok-property: #b794f4;
+    --tok-operator: #9aa5b5;
+  }
+}
+
+/* 基础重置 */
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  background: var(--bg-window);
+  color: var(--text-primary);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-size: 13px;
+}
+
+/* 整体垂直容器 */
+.idea-app-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  height: 100%;
+  padding: 12px 14px;
+}
+
+/* 顶部状态与动作栏 */
+.idea-top-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.idea-metric {
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+}
+
+.idea-cursor-badge {
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: var(--bg-muted);
+}
+
+.idea-cursor-badge.is-multi {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.idea-ast-badge {
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.idea-last-action {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.idea-spacer {
+  flex: 1;
+}
+
+/* 统一轻量按钮与输入框 */
+.idea-btn {
+  appearance: none;
+  border: 1px solid var(--border-color);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  border-radius: 6px;
+  padding: 4px 10px;
+  font-size: 12px;
+  cursor: pointer;
+  line-height: 1.4;
+}
+
+.idea-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+
+.idea-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.idea-btn.is-active,
+.idea-btn-primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+
+.idea-btn.is-active:hover:not(:disabled),
+.idea-btn-primary:hover:not(:disabled) {
+  filter: brightness(1.06);
+  background: var(--accent);
+}
+
+.idea-btn-icon {
+  padding: 4px 8px;
+}
+
+.idea-btn-ghost {
+  border-color: transparent;
+  background: transparent;
+}
+
+.idea-btn-fixed {
+  min-width: 56px;
+}
+
+.idea-input {
+  border: 1px solid var(--border-color);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  border-radius: 6px;
+  padding: 4px 8px;
+  font-size: 12px;
+  width: 230px;
+  outline: none;
+}
+
+.idea-input:focus {
+  border-color: var(--accent);
+}
+
+/* 内嵌查找替换条 */
+.idea-search-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-muted);
+}
+
+.idea-search-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.idea-search-count {
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 12px;
+  color: var(--text-secondary);
+  min-width: 54px;
+}
+
+/* 主工作区：编辑器 + 右侧速览 */
+.idea-workspace {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  gap: 12px;
+}
+
+.idea-editor-frame {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: var(--bg-surface);
+  overflow: hidden;
+  display: flex;
+}
+
+/* 纯 React 编辑器滚动容器与画布 */
+.idea-editor-scroll {
+  flex: 1;
+  overflow: auto;
+  position: relative;
+  cursor: text;
+  user-select: none;
+  outline: none;
+}
+
+.idea-editor-scroll.is-focused {
+  box-shadow: inset 0 0 0 1px var(--accent-soft);
+}
+
+.idea-editor-canvas {
+  display: flex;
+  position: relative;
+  min-width: 100%;
+}
+
+/* 左侧固定行号槽 */
+.idea-gutter {
+  position: sticky;
+  left: 0;
+  z-index: 4;
+  width: 52px;
+  flex-shrink: 0;
+  background: var(--bg-surface);
+  border-right: 1px solid var(--border-color);
+  text-align: right;
+  padding-right: 10px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.idea-gutter-line.is-active {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+/* 右侧代码渲染层 */
+.idea-code-layer {
+  position: relative;
+  flex: 1;
+  white-space: pre;
+}
+
+.idea-line-row {
+  position: absolute;
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+}
+
+.idea-line-row.is-active {
+  background: var(--active-line-bg);
+}
+
+.idea-line-text {
+  position: relative;
+  z-index: 2;
+  white-space: pre;
+}
+
+/* 隐藏接收输入与中文 IME 的文本框 */
+.idea-hidden-textarea {
+  position: absolute;
+  width: 2px;
+  height: 20px;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  opacity: 0;
+  resize: none;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 0;
+}
+
+/* 多层辅助背景高亮 */
+.idea-bg-occurrence,
+.idea-bg-search,
+.idea-bg-search-active,
+.idea-bg-bracket,
+.idea-bg-selection {
+  position: absolute;
+  top: 1px;
+  bottom: 1px;
+  border-radius: 3px;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.idea-bg-occurrence {
+  background: var(--occurrence-bg);
+}
+
+.idea-bg-search {
+  background: var(--search-bg);
+}
+
+.idea-bg-search-active {
+  background: var(--search-active-bg);
+}
+
+.idea-bg-bracket {
+  background: var(--bracket-bg);
+  box-shadow: inset 0 0 0 1px var(--bracket-border);
+}
+
+.idea-bg-selection {
+  background: var(--selection-bg);
+  border-radius: 2px;
+  top: 0;
+  bottom: 0;
+}
+
+/* 多光标闪烁动画 */
+@keyframes idea-caret-blink {
+  0%,
+  49% {
+    opacity: 1;
+  }
+  50%,
+  100% {
+    opacity: 0;
+  }
+}
+
+.idea-carets-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 3;
+}
+
+.idea-caret {
+  position: absolute;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--accent);
+  animation: idea-caret-blink 1.06s steps(1) infinite;
+}
+
+.idea-caret.is-primary {
+  background: var(--text-primary);
+}
+
+/* 输入法组合预编辑文字 */
+.idea-ime-preedit {
+  position: absolute;
+  z-index: 5;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  border-bottom: 2px solid var(--accent);
+  pointer-events: none;
+  white-space: pre;
+}
+
+/* 语法着色令牌颜色 */
+.tok-comment {
+  color: var(--tok-comment);
+  font-style: italic;
+}
+
+.tok-string {
+  color: var(--tok-string);
+}
+
+.tok-keyword {
+  color: var(--tok-keyword);
+  font-weight: 500;
+}
+
+.tok-type {
+  color: var(--tok-type);
+}
+
+.tok-function {
+  color: var(--tok-function);
+}
+
+.tok-number {
+  color: var(--tok-number);
+}
+
+.tok-property {
+  color: var(--tok-property);
+}
+
+.tok-operator {
+  color: var(--tok-operator);
+}
+
+/* 右侧快捷键速览面板 */
+.idea-quick-sidebar {
+  width: 248px;
+  flex-shrink: 0;
+  overflow-y: auto;
+  padding-right: 2px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.idea-sidebar-group {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.idea-sidebar-group-title {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  padding: 2px 4px;
+}
+
+.idea-sidebar-item {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 6px;
+  border-radius: 5px;
+  cursor: pointer;
+  text-align: left;
+  font-size: 12px;
+}
+
+.idea-sidebar-item:hover {
+  background: var(--bg-hover);
+}
+
+.idea-sidebar-item-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.idea-sidebar-shortcut {
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 11px;
+  color: var(--text-secondary);
+  background: var(--bg-muted);
+  padding: 1px 6px;
+  border-radius: 4px;
+  flex-shrink: 0;
+}
+
+/* 快捷键设置弹窗 */
+.idea-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  background: rgba(0, 0, 0, 0.35);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.idea-modal {
+  width: 640px;
+  max-width: 100%;
+  height: 560px;
+  max-height: 90vh;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.24);
+}
+
+.idea-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.idea-modal-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.idea-modal-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.idea-modal-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 12px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.idea-keymap-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.idea-keymap-group-title {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.idea-keymap-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 2px;
+}
+
+.idea-keymap-name {
+  min-width: 140px;
+  font-size: 13px;
+}
+
+.idea-conflict-badge {
+  font-size: 11px;
+  color: #d97706;
+  font-weight: 500;
+}
+
+.idea-key-pill {
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 12px;
+  min-width: 130px;
+  text-align: center;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--bg-muted);
+  color: var(--text-primary);
+}
+
+.idea-key-pill.is-recording {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.idea-key-pill.is-empty {
+  color: var(--text-secondary);
+}

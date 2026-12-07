@@ -1,0 +1,786 @@
+// src/App.tsx
+// 应用主协调器：串联纯 React 编辑器、AST 引擎、可逆多光标、Undo/Redo、查找替换条与全局物理键码拦截
+
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { IdeaEditor } from './components/IdeaEditor'
+import { KeymapModal } from './components/KeymapModal'
+import { SearchBar } from './components/SearchBar'
+import {
+  collapsed,
+  deleteBackward,
+  deleteForward,
+  deleteLines,
+  duplicateLines,
+  indentSelections,
+  insertLineAbove,
+  insertLineBelow,
+  insertNewline,
+  joinLines,
+  lineAndColumn,
+  moveHorizontally,
+  moveLines,
+  moveToFileEnd,
+  moveToFileStart,
+  moveToLineEnd,
+  moveToLineStart,
+  moveVertically,
+  moveWordLeft,
+  moveWordRight,
+  normalizeSelections,
+  occurrenceRanges,
+  replaceSelections,
+  searchRanges,
+  splitLines,
+  toOrderedRange,
+  updateColumnCarets,
+} from './engine/textEditingEngine'
+import { TsAstEngine } from './engine/tsAstEngine'
+import {
+  COMMAND_META_MAP,
+  createDefaultBindings,
+  EDITOR_COMMANDS,
+  formatKeyBinding,
+  keyBindingFromEvent,
+} from './keymap/keymapModels'
+import { KeymapMap, loadKeymap, matchCommandInKeymap, saveKeymap } from './keymap/keymapStore'
+import { INITIAL_CODE_SAMPLE } from './sample/codeSample'
+import {
+  COMMAND_GROUPS,
+  ColumnCaretAnchor,
+  EditorCommandId,
+  EditorSnapshot,
+  SelectionRange,
+  TextRange,
+} from './types/editor'
+
+// 最大撤销历史步数
+const MAX_HISTORY_SIZE = 200
+
+export const App: React.FC = () => {
+  // 核心文档文本与多光标选区状态
+  const [text, setText] = useState<string>(INITIAL_CODE_SAMPLE)
+  const [selections, setSelections] = useState<SelectionRange[]>([collapsed(0)])
+  const [lastActionTitle, setLastActionTitle] = useState<string>('就绪')
+
+  // 撤销与重做栈
+  const undoStackRef = useRef<EditorSnapshot[]>([])
+  const redoStackRef = useRef<EditorSnapshot[]>([])
+  const lastTypingTimeRef = useRef<number>(0)
+
+  // IDEA 特色状态：可逆列扩展锚点与 AST 缩小选区历史栈
+  const columnCaretAnchorRef = useRef<ColumnCaretAnchor | null>(null)
+  const selectionHistoryRef = useRef<SelectionRange[]>([])
+
+  // 焦点追踪与主动聚焦脉冲
+  const [isEditorFocused, setIsEditorFocused] = useState<boolean>(true)
+  const [focusRequestTick, setFocusRequestTick] = useState<number>(1)
+
+  // 查找与替换状态
+  const [isSearchBarVisible, setIsSearchBarVisible] = useState<boolean>(false)
+  const [isReplaceMode, setIsReplaceMode] = useState<boolean>(false)
+  const [searchQuery, setSearchQuery] = useState<string>('')
+  const [replaceQuery, setReplaceQuery] = useState<string>('')
+  const [activeSearchIndex, setActiveSearchIndex] = useState<number | null>(null)
+  const [searchFocusTick, setSearchFocusTick] = useState<number>(0)
+
+  // 快捷键设置状态
+  const [bindings, setBindings] = useState<KeymapMap>(() => loadKeymap())
+  const [isKeymapOpen, setIsKeymapOpen] = useState<boolean>(false)
+  const [recordingCommand, setRecordingCommand] = useState<EditorCommandId | null>(null)
+
+  // AST 引擎实例：随 text 变更同步重析整棵语法树
+  const astEngine = useMemo(() => new TsAstEngine(), [])
+  const syntaxSpans = useMemo(() => {
+    astEngine.parse(text)
+    return astEngine.highlightSpans()
+  }, [astEngine, text])
+
+  const normSelections = useMemo(() => normalizeSelections(selections, text.length), [selections, text.length])
+  const primarySelection = normSelections[0] ?? collapsed(0)
+
+  // 实时计算状态栏行列号、AST 节点名、配对括号与全篇同词高亮
+  const primaryLC = useMemo(
+    () => lineAndColumn(primarySelection.active, text),
+    [primarySelection.active, text],
+  )
+
+  const astNodeType = useMemo(() => {
+    void syntaxSpans
+    return astEngine.currentNodeType(primarySelection)
+  }, [astEngine, primarySelection, syntaxSpans])
+
+  const bracketRanges = useMemo<TextRange[]>(() => {
+    void syntaxSpans
+    const info = astEngine.matchingBracket(primarySelection.active)
+    if (!info) return []
+    return [
+      { start: info.openLocation, end: info.openLocation + 1 },
+      { start: info.closeLocation, end: info.closeLocation + 1 },
+    ]
+  }, [astEngine, primarySelection.active, syntaxSpans])
+
+  const currentOccurrenceRanges = useMemo(
+    () => occurrenceRanges(primarySelection, text),
+    [primarySelection, text],
+  )
+
+  // 查找匹配列表
+  const searchMatches = useMemo(() => {
+    if (!isSearchBarVisible || !searchQuery) return []
+    return searchRanges(searchQuery, text)
+  }, [isSearchBarVisible, searchQuery, text])
+
+  // 压入撤销快照（支持对短时间连续单字符输入做合并分组）
+  const commitEdit = useCallback(
+    (nextText: string, nextSelections: SelectionRange[], groupTyping = false) => {
+      const now = Date.now()
+      const shouldMerge =
+        groupTyping &&
+        undoStackRef.current.length > 0 &&
+        now - lastTypingTimeRef.current < 350
+
+      if (!shouldMerge) {
+        undoStackRef.current.push({ text, selections })
+        if (undoStackRef.current.length > MAX_HISTORY_SIZE) {
+          undoStackRef.current.shift()
+        }
+      }
+
+      lastTypingTimeRef.current = groupTyping ? now : 0
+      redoStackRef.current = []
+      columnCaretAnchorRef.current = null
+      selectionHistoryRef.current = []
+
+      setText(nextText)
+      setSelections(nextSelections)
+    },
+    [text, selections],
+  )
+
+  // 撤销上一步编辑
+  const handleUndo = useCallback(() => {
+    const prev = undoStackRef.current.pop()
+    if (!prev) return
+    redoStackRef.current.push({ text, selections })
+    columnCaretAnchorRef.current = null
+    selectionHistoryRef.current = []
+    setText(prev.text)
+    setSelections(prev.selections)
+    setLastActionTitle('撤销')
+  }, [text, selections])
+
+  // 重做下一步编辑
+  const handleRedo = useCallback(() => {
+    const next = redoStackRef.current.pop()
+    if (!next) return
+    undoStackRef.current.push({ text, selections })
+    columnCaretAnchorRef.current = null
+    selectionHistoryRef.current = []
+    setText(next.text)
+    setSelections(next.selections)
+    setLastActionTitle('重做')
+  }, [text, selections])
+
+  // 聚焦编辑器隐藏输入域
+  const focusEditor = useCallback(() => {
+    setFocusRequestTick((t) => t + 1)
+  }, [])
+
+  // 打开查找或替换栏，若当前选中了单行文本则自动带入搜索框
+  const openSearchBar = useCallback(
+    (replaceMode: boolean) => {
+      setIsSearchBarVisible(true)
+      setIsReplaceMode(replaceMode)
+      setSearchFocusTick((t) => t + 1)
+
+      const ordered = toOrderedRange(primarySelection, text.length)
+      let nextQuery = searchQuery
+      if (ordered.end > ordered.start) {
+        const selected = text.slice(ordered.start, ordered.end)
+        if (!selected.includes('\n')) {
+          nextQuery = selected
+          setSearchQuery(selected)
+        }
+      }
+
+      const matches = nextQuery ? searchRanges(nextQuery, text) : []
+      setActiveSearchIndex(matches.length > 0 ? 0 : null)
+    },
+    [primarySelection, searchQuery, text],
+  )
+
+  // 更新查询词并跳转到首个匹配项
+  const handleSearchQueryChange = useCallback(
+    (nextQuery: string) => {
+      setSearchQuery(nextQuery)
+      const matches = nextQuery ? searchRanges(nextQuery, text) : []
+      if (matches.length > 0) {
+        setActiveSearchIndex(0)
+        const first = matches[0]
+        setSelections([{ anchor: first.start, active: first.end }])
+      } else {
+        setActiveSearchIndex(null)
+      }
+    },
+    [text],
+  )
+
+  // 跳到下一条或上一条匹配项
+  const jumpToSearchIndex = useCallback(
+    (index: number, matches: TextRange[]) => {
+      const target = matches[index]
+      if (!target) return
+      columnCaretAnchorRef.current = null
+      selectionHistoryRef.current = []
+      setActiveSearchIndex(index)
+      setSelections([{ anchor: target.start, active: target.end }])
+    },
+    [],
+  )
+
+  const handleFindNext = useCallback(() => {
+    if (searchMatches.length === 0) return
+    const next = ((activeSearchIndex ?? -1) + 1) % searchMatches.length
+    jumpToSearchIndex(next, searchMatches)
+  }, [activeSearchIndex, jumpToSearchIndex, searchMatches])
+
+  const handleFindPrev = useCallback(() => {
+    if (searchMatches.length === 0) return
+    const prev = ((activeSearchIndex ?? 0) - 1 + searchMatches.length) % searchMatches.length
+    jumpToSearchIndex(prev, searchMatches)
+  }, [activeSearchIndex, jumpToSearchIndex, searchMatches])
+
+  // 替换当前高亮匹配项并继续选中下一条
+  const handleReplaceCurrent = useCallback(() => {
+    if (activeSearchIndex === null || !searchMatches[activeSearchIndex]) return
+    const target = searchMatches[activeSearchIndex]
+    const updated = text.slice(0, target.start) + replaceQuery + text.slice(target.end)
+    const afterCaret = collapsed(target.start + replaceQuery.length)
+    commitEdit(updated, [afterCaret])
+
+    const remaining = searchQuery ? searchRanges(searchQuery, updated) : []
+    if (remaining.length > 0) {
+      const nextIdx = Math.min(activeSearchIndex, remaining.length - 1)
+      setActiveSearchIndex(nextIdx)
+      setSelections([{ anchor: remaining[nextIdx].start, active: remaining[nextIdx].end }])
+    } else {
+      setActiveSearchIndex(null)
+    }
+    setLastActionTitle('替换当前项')
+  }, [activeSearchIndex, commitEdit, replaceQuery, searchMatches, searchQuery, text])
+
+  // 全部替换
+  const handleReplaceAll = useCallback(() => {
+    if (!searchQuery || searchMatches.length === 0) return
+    const updated = text.split(searchQuery).join(replaceQuery)
+    commitEdit(updated, [collapsed(0)])
+    setActiveSearchIndex(null)
+    setLastActionTitle('全部替换')
+  }, [commitEdit, replaceQuery, searchMatches.length, searchQuery, text])
+
+  // 关闭查找条并将焦点交还编辑器
+  const handleCloseSearchBar = useCallback(() => {
+    setIsSearchBarVisible(false)
+    setActiveSearchIndex(null)
+    focusEditor()
+  }, [focusEditor])
+
+  // 统一执行全部 24 个 IDEA 风格编辑器命令
+  const executeCommand = useCallback(
+    (commandId: EditorCommandId, fromSidebar = false) => {
+      setLastActionTitle(COMMAND_META_MAP[commandId].title)
+
+      switch (commandId) {
+        case 'openFind':
+          openSearchBar(false)
+          return
+        case 'openReplace':
+          openSearchBar(true)
+          return
+        case 'openKeymap':
+          setRecordingCommand(null)
+          setIsKeymapOpen(true)
+          return
+        case 'cloneCaretBelow': {
+          selectionHistoryRef.current = []
+          const res = updateColumnCarets('down', text, normSelections, columnCaretAnchorRef.current)
+          columnCaretAnchorRef.current = res.nextAnchor
+          setSelections(res.selections)
+          if (fromSidebar) focusEditor()
+          return
+        }
+        case 'cloneCaretAbove': {
+          selectionHistoryRef.current = []
+          const res = updateColumnCarets('up', text, normSelections, columnCaretAnchorRef.current)
+          columnCaretAnchorRef.current = res.nextAnchor
+          setSelections(res.selections)
+          if (fromSidebar) focusEditor()
+          return
+        }
+        case 'collapseToSingleCursor':
+          columnCaretAnchorRef.current = null
+          selectionHistoryRef.current = []
+          setSelections([collapsed(primarySelection.active)])
+          if (fromSidebar) focusEditor()
+          return
+        case 'expandSelection': {
+          columnCaretAnchorRef.current = null
+          const next = astEngine.expandedRange(primarySelection)
+          if (next.anchor !== primarySelection.anchor || next.active !== primarySelection.active) {
+            selectionHistoryRef.current.push(primarySelection)
+            setSelections([next])
+          }
+          if (fromSidebar) focusEditor()
+          return
+        }
+        case 'shrinkSelection': {
+          columnCaretAnchorRef.current = null
+          const prev = selectionHistoryRef.current.pop()
+          if (prev) {
+            setSelections([prev])
+          }
+          if (fromSidebar) focusEditor()
+          return
+        }
+        case 'jumpToEnclosingOpenBracket': {
+          columnCaretAnchorRef.current = null
+          selectionHistoryRef.current = []
+          const openLoc = astEngine.enclosingOpenBracketLocation(primarySelection.active)
+          if (openLoc !== null) {
+            setSelections([collapsed(openLoc)])
+          }
+          if (fromSidebar) focusEditor()
+          return
+        }
+        case 'jumpToMatchingBracket': {
+          columnCaretAnchorRef.current = null
+          selectionHistoryRef.current = []
+          const info = astEngine.matchingBracket(primarySelection.active)
+          if (info) {
+            setSelections([collapsed(info.targetLocation)])
+          }
+          if (fromSidebar) focusEditor()
+          return
+        }
+        case 'moveToLineStart':
+          columnCaretAnchorRef.current = null
+          selectionHistoryRef.current = []
+          setSelections(moveToLineStart(text, normSelections))
+          if (fromSidebar) focusEditor()
+          return
+        case 'moveToLineEnd':
+          columnCaretAnchorRef.current = null
+          selectionHistoryRef.current = []
+          setSelections(moveToLineEnd(text, normSelections))
+          if (fromSidebar) focusEditor()
+          return
+        case 'moveToFileStart':
+          columnCaretAnchorRef.current = null
+          selectionHistoryRef.current = []
+          setSelections(moveToFileStart())
+          if (fromSidebar) focusEditor()
+          return
+        case 'moveToFileEnd':
+          columnCaretAnchorRef.current = null
+          selectionHistoryRef.current = []
+          setSelections(moveToFileEnd(text))
+          if (fromSidebar) focusEditor()
+          return
+        case 'moveWordLeft':
+          columnCaretAnchorRef.current = null
+          selectionHistoryRef.current = []
+          setSelections(moveWordLeft(text, normSelections))
+          if (fromSidebar) focusEditor()
+          return
+        case 'moveWordRight':
+          columnCaretAnchorRef.current = null
+          selectionHistoryRef.current = []
+          setSelections(moveWordRight(text, normSelections))
+          if (fromSidebar) focusEditor()
+          return
+        case 'deleteLine': {
+          const res = deleteLines(text, normSelections)
+          commitEdit(res.text, res.selections)
+          if (fromSidebar) focusEditor()
+          return
+        }
+        case 'duplicateLine': {
+          const res = duplicateLines(text, normSelections)
+          commitEdit(res.text, res.selections)
+          if (fromSidebar) focusEditor()
+          return
+        }
+        case 'splitLine': {
+          const res = splitLines(text, normSelections)
+          commitEdit(res.text, res.selections)
+          if (fromSidebar) focusEditor()
+          return
+        }
+        case 'joinLines': {
+          const res = joinLines(text, normSelections)
+          commitEdit(res.text, res.selections)
+          if (fromSidebar) focusEditor()
+          return
+        }
+        case 'insertLineBelow': {
+          const res = insertLineBelow(text, normSelections)
+          commitEdit(res.text, res.selections)
+          if (fromSidebar) focusEditor()
+          return
+        }
+        case 'insertLineAbove': {
+          const res = insertLineAbove(text, normSelections)
+          commitEdit(res.text, res.selections)
+          if (fromSidebar) focusEditor()
+          return
+        }
+        case 'moveLineUp': {
+          const res = moveLines('up', text, normSelections)
+          commitEdit(res.text, res.selections)
+          if (fromSidebar) focusEditor()
+          return
+        }
+        case 'moveLineDown': {
+          const res = moveLines('down', text, normSelections)
+          commitEdit(res.text, res.selections)
+          if (fromSidebar) focusEditor()
+          return
+        }
+      }
+    },
+    [astEngine, commitEdit, focusEditor, normSelections, openSearchBar, primarySelection, text],
+  )
+
+  // 重置示例代码与全部编辑器状态
+  const handleResetSample = useCallback(() => {
+    commitEdit(INITIAL_CODE_SAMPLE, [collapsed(0)])
+    setLastActionTitle('已重置示例')
+    focusEditor()
+  }, [commitEdit, focusEditor])
+
+  // 全局物理按键拦截器：同时承担快捷键录制与 IDEA 快捷命令分发
+  useEffect(() => {
+    const handleGlobalKeyDown = (event: KeyboardEvent) => {
+      // 中文输入法组合态直接放行
+      if (event.isComposing || event.keyCode === 229) {
+        return
+      }
+
+      // 1. 正在录制新快捷键
+      if (recordingCommand) {
+        event.preventDefault()
+        event.stopPropagation()
+
+        if (event.code === 'Escape' && !event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey) {
+          setRecordingCommand(null)
+          return
+        }
+
+        const newBinding = keyBindingFromEvent(event)
+        if (newBinding) {
+          setBindings((prev) => {
+            const next: KeymapMap = { ...prev, [recordingCommand]: newBinding }
+            saveKeymap(next)
+            return next
+          })
+          setRecordingCommand(null)
+        }
+        return
+      }
+
+      // 2. 快捷键设置弹窗开启时不拦截编辑命令，仅允许 Escape 关闭弹窗
+      if (isKeymapOpen) {
+        if (event.code === 'Escape') {
+          event.preventDefault()
+          setIsKeymapOpen(false)
+          focusEditor()
+        }
+        return
+      }
+
+      // 3. 搜索栏打开时按 Escape 直接关闭搜索栏
+      if (
+        isSearchBarVisible &&
+        event.code === 'Escape' &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        !event.shiftKey &&
+        !event.metaKey
+      ) {
+        event.preventDefault()
+        handleCloseSearchBar()
+        return
+      }
+
+      const matched = matchCommandInKeymap(bindings, event)
+      if (!matched) {
+        return
+      }
+
+      // 4. 面板级命令（查找、替换、快捷键设置）在任意焦点下均可触发
+      if (matched === 'openFind' || matched === 'openReplace' || matched === 'openKeymap') {
+        event.preventDefault()
+        event.stopPropagation()
+        executeCommand(matched)
+        return
+      }
+
+      // 5. 编辑命令仅在编辑器聚焦时触发
+      if (!isEditorFocused) {
+        return
+      }
+
+      // 只有 1 个光标时放行 Escape
+      if (matched === 'collapseToSingleCursor' && normSelections.length <= 1) {
+        return
+      }
+
+      event.preventDefault()
+      event.stopPropagation()
+      executeCommand(matched)
+    }
+
+    window.addEventListener('keydown', handleGlobalKeyDown, { capture: true })
+    return () => window.removeEventListener('keydown', handleGlobalKeyDown, { capture: true })
+  }, [
+    bindings,
+    executeCommand,
+    focusEditor,
+    handleCloseSearchBar,
+    isEditorFocused,
+    isKeymapOpen,
+    isSearchBarVisible,
+    normSelections.length,
+    recordingCommand,
+  ])
+
+  // 编辑器内部直传回调（鼠标、打字、退格、换行、箭头、剪贴板）
+  const handleSelectionsChange = useCallback((next: SelectionRange[]) => {
+    columnCaretAnchorRef.current = null
+    selectionHistoryRef.current = []
+    setSelections(next)
+  }, [])
+
+  const handleTextInput = useCallback(
+    (inserted: string) => {
+      const res = replaceSelections(text, normSelections, inserted)
+      commitEdit(res.text, res.selections, inserted.length === 1)
+    },
+    [commitEdit, normSelections, text],
+  )
+
+  const handleBackspace = useCallback(
+    (byWord: boolean) => {
+      const res = deleteBackward(text, normSelections, byWord)
+      commitEdit(res.text, res.selections)
+    },
+    [commitEdit, normSelections, text],
+  )
+
+  const handleForwardDelete = useCallback(
+    (byWord: boolean) => {
+      const res = deleteForward(text, normSelections, byWord)
+      commitEdit(res.text, res.selections)
+    },
+    [commitEdit, normSelections, text],
+  )
+
+  const handleNewline = useCallback(() => {
+    const res = insertNewline(text, normSelections)
+    commitEdit(res.text, res.selections)
+  }, [commitEdit, normSelections, text])
+
+  const handleIndent = useCallback(
+    (unindent: boolean) => {
+      const res = indentSelections(text, normSelections, unindent)
+      commitEdit(res.text, res.selections)
+    },
+    [commitEdit, normSelections, text],
+  )
+
+  const handleHorizontalArrow = useCallback(
+    (direction: 'left' | 'right', extend: boolean) => {
+      columnCaretAnchorRef.current = null
+      selectionHistoryRef.current = []
+      setSelections(moveHorizontally(direction, text, normSelections, extend))
+    },
+    [normSelections, text],
+  )
+
+  const handleVerticalArrow = useCallback(
+    (direction: 'up' | 'down', extend: boolean) => {
+      columnCaretAnchorRef.current = null
+      selectionHistoryRef.current = []
+      setSelections(moveVertically(direction, text, normSelections, extend))
+    },
+    [normSelections, text],
+  )
+
+  const handleSelectAll = useCallback(() => {
+    columnCaretAnchorRef.current = null
+    selectionHistoryRef.current = []
+    setSelections([{ anchor: 0, active: text.length }])
+  }, [text.length])
+
+  const handleCutSelection = useCallback(() => {
+    const hasSelection = normSelections.some((sel) => sel.anchor !== sel.active)
+    const res = hasSelection
+      ? deleteBackward(text, normSelections, false)
+      : deleteLines(text, normSelections)
+    commitEdit(res.text, res.selections)
+  }, [commitEdit, normSelections, text])
+
+  const handlePaste = useCallback(
+    (pasted: string) => {
+      const res = replaceSelections(text, normSelections, pasted)
+      commitEdit(res.text, res.selections)
+    },
+    [commitEdit, normSelections, text],
+  )
+
+  return (
+    <div className="idea-app-shell">
+      {/* 顶部极简状态与操作栏 */}
+      <header className="idea-top-bar">
+        <span className="idea-metric">
+          Ln {primaryLC.line + 1}, Col {primaryLC.column + 1}
+        </span>
+
+        <span className={`idea-cursor-badge ${normSelections.length > 1 ? 'is-multi' : ''}`}>
+          光标 {normSelections.length}
+        </span>
+
+        <span className="idea-ast-badge">AST: {astNodeType}</span>
+
+        <span className="idea-last-action">{lastActionTitle}</span>
+
+        <div className="idea-spacer" />
+
+        <button type="button" className="idea-btn" onClick={() => executeCommand('openFind', true)}>
+          查找
+        </button>
+
+        <button type="button" className="idea-btn" onClick={() => executeCommand('openReplace', true)}>
+          替换
+        </button>
+
+        <button type="button" className="idea-btn" onClick={() => executeCommand('openKeymap', true)}>
+          快捷键设置
+        </button>
+
+        <button type="button" className="idea-btn" onClick={handleResetSample}>
+          重置
+        </button>
+      </header>
+
+      {/* 内嵌查找与替换条 */}
+      {isSearchBarVisible && (
+        <SearchBar
+          query={searchQuery}
+          replaceQuery={replaceQuery}
+          isReplaceMode={isReplaceMode}
+          matchCount={searchMatches.length}
+          activeMatchIndex={activeSearchIndex}
+          focusTick={searchFocusTick}
+          onQueryChange={handleSearchQueryChange}
+          onReplaceQueryChange={setReplaceQuery}
+          onToggleReplaceMode={() => setIsReplaceMode((v) => !v)}
+          onFindPrev={handleFindPrev}
+          onFindNext={handleFindNext}
+          onReplaceCurrent={handleReplaceCurrent}
+          onReplaceAll={handleReplaceAll}
+          onClose={handleCloseSearchBar}
+        />
+      )}
+
+      {/* 主工作区：左侧纯 React 编辑器 + 右侧快捷键速览面板 */}
+      <main className="idea-workspace">
+        <section className="idea-editor-frame">
+          <IdeaEditor
+            text={text}
+            selections={normSelections}
+            syntaxSpans={syntaxSpans}
+            occurrenceRanges={currentOccurrenceRanges}
+            searchRanges={searchMatches}
+            activeSearchIndex={activeSearchIndex}
+            bracketRanges={bracketRanges}
+            isFocused={isEditorFocused}
+            focusRequestTick={focusRequestTick}
+            onSelectionsChange={handleSelectionsChange}
+            onTextInput={handleTextInput}
+            onBackspace={handleBackspace}
+            onForwardDelete={handleForwardDelete}
+            onNewline={handleNewline}
+            onIndent={handleIndent}
+            onHorizontalArrow={handleHorizontalArrow}
+            onVerticalArrow={handleVerticalArrow}
+            onSelectAll={handleSelectAll}
+            onCutSelection={handleCutSelection}
+            onPaste={handlePaste}
+            onUndo={handleUndo}
+            onRedo={handleRedo}
+            onFocusChange={setIsEditorFocused}
+          />
+        </section>
+
+        {/* 右侧紧凑快捷键速览：点击任意条目即可直接触发命令 */}
+        <aside className="idea-quick-sidebar">
+          {COMMAND_GROUPS.map((group) => {
+            const cmds = EDITOR_COMMANDS.filter((c) => c.group === group)
+            return (
+              <div key={group} className="idea-sidebar-group">
+                <div className="idea-sidebar-group-title">{group}</div>
+                {cmds.map((cmd) => {
+                  const binding = bindings[cmd.id]
+                  return (
+                    <button
+                      key={cmd.id}
+                      type="button"
+                      className="idea-sidebar-item"
+                      onClick={() => executeCommand(cmd.id, true)}
+                    >
+                      <span className="idea-sidebar-item-title">{cmd.title}</span>
+                      <span className="idea-sidebar-shortcut">
+                        {binding ? formatKeyBinding(binding) : '-'}
+                      </span>
+                    </button>
+                  )
+                })}
+              </div>
+            )
+          })}
+        </aside>
+      </main>
+
+      {/* 可录制快捷键设置弹窗 */}
+      {isKeymapOpen && (
+        <KeymapModal
+          bindings={bindings}
+          recordingCommand={recordingCommand}
+          onStartRecording={(cmdId) => setRecordingCommand(cmdId)}
+          onCancelRecording={() => setRecordingCommand(null)}
+          onClearBinding={(cmdId) => {
+            setRecordingCommand((curr) => (curr === cmdId ? null : curr))
+            setBindings((prev) => {
+              const next = { ...prev }
+              delete next[cmdId]
+              saveKeymap(next)
+              return next
+            })
+          }}
+          onResetDefaults={() => {
+            setRecordingCommand(null)
+            const defaults = createDefaultBindings()
+            saveKeymap(defaults)
+            setBindings(defaults)
+          }}
+          onClose={() => {
+            setRecordingCommand(null)
+            setIsKeymapOpen(false)
+            focusEditor()
+          }}
+        />
+      )}
+    </div>
+  )
+}
